@@ -37,7 +37,7 @@ describe('scanChunk', () => {
         },
         {
             description: 'close functions built with Exception Replay on their catch hook',
-            code: `let p=$dd_probes2('a.js;outer');try{const b=()=>{let q=$dd_probes2('a.js;inner');try{}catch(e){throw void 0!==globalThis.$dd_catch&&$dd_catch('a.js;inner',e,this,{a},q),e}};}catch(e){throw void 0!==globalThis.$dd_catch&&$dd_catch('a.js;outer',e,this,void 0,p),e}`,
+            code: `let p=$dd_probes2('a.js;outer');try{const b=()=>{let q=$dd_probes2('a.js;inner');try{}catch(e){throw globalThis.$dd_catch&&$dd_catch('a.js;inner',e,this,{a},q),e}};}catch(e){throw globalThis.$dd_catch&&$dd_catch('a.js;outer',e,this,void 0,p),e}`,
             expected: {
                 functionIds: ['a.js;outer', 'a.js;inner'],
                 parentIndexes: [undefined, 0],

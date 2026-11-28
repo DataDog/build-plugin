@@ -127,7 +127,7 @@ function add(a, b) {
 
 // After
 function add(a, b) {
-    let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/utils.js;add');
+    let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/utils.js;add');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b});
@@ -309,7 +309,7 @@ liveDebugger: {
 When `true`, every instrumented function also reports the exceptions that leave it, whether or not a probe is active, so the Browser Debugger SDK can capture the arguments of each frame an error passes through (Exception Replay). The catch block of each instrumented function calls `$dd_catch` instead of `$dd_throw`, with the function's ID and arguments, and with the invocation handle, so active probes get the exception too:
 
 ```javascript
-catch($dd_e) { if (globalThis.$dd_catch !== void 0) $dd_catch('src/utils.js;add', $dd_e, this, {a, b}, $dd_p0); throw $dd_e; }
+catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('src/utils.js;add', $dd_e, this, {a, b}, $dd_p0); throw $dd_e; }
 ```
 
 The call only runs when an exception leaves the function, so it adds no measurable cost to calls that don't throw. It repeats each function's ID and arguments, which grows the uncompressed output but compresses well. See [Bundle size impact](#bundle-size-impact).
@@ -366,10 +366,10 @@ This version of the plugin needs a Browser Debugger SDK that defines `$dd_probes
 Every instrumented function only calls `$dd_probes2` when it is defined:
 
 ```javascript
-let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/utils.js;add');
+let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/utils.js;add');
 ```
 
-This ensures that instrumented code never crashes, even if the SDK has not been loaded. Without the SDK, `$dd_p0` is falsy, which causes all `$dd_entry`, `$dd_return`, and `$dd_throw` calls to be skipped (they are guarded by `if (probe)` checks). The `$dd_catch` call has its own `globalThis.$dd_catch !== void 0` guard, so it's skipped until the SDK defines it.
+This ensures that instrumented code never crashes, even if the SDK has not been loaded. Without the SDK, `$dd_p0` is falsy, which causes all `$dd_entry`, `$dd_return`, and `$dd_throw` calls to be skipped (they are guarded by `if (probe)` checks). The `$dd_catch` call has its own `globalThis.$dd_catch` guard, so it's skipped until the SDK defines it.
 
 This also covers instrumented code that runs in another global scope than the page, such as a sandboxed iframe, a worker built from a string, or a function converted to a string and evaluated elsewhere. That code runs normally, but its probes can't fire unless the Browser Debugger SDK is initialized in the same global scope.
 
@@ -397,7 +397,7 @@ Each instrumented function holds a single binding that identifies the call curre
 
 ```js
 function add(a, b) {
-    let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/math.ts;add');
+    let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/math.ts;add');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b});
@@ -412,7 +412,7 @@ function add(a, b) {
 
 Four properties of this contract are load-bearing for the generated code:
 
-- **The handle is opaque.** Instrumented code only stores it and passes it back. Per-invocation state belongs inside the handle, never in additional positional parameters. When no probe produced an entry, the binding holds `undefined`, or `false` if `$dd_probes2` wasn't defined when the function started. If `$dd_entry` throws, it still holds what `$dd_probes2` returned.
+- **The handle is opaque.** Instrumented code only stores it and passes it back. Per-invocation state belongs inside the handle, never in additional positional parameters. When no probe produced an entry, the binding holds a falsy value. If `$dd_entry` throws, it still holds what `$dd_probes2` returned.
 - **`$dd_return` returns the value it is given.** Its result *is* the instrumented function's return value, so the hooks' parameter positions cannot be reordered without changing what applications return.
 - **The SDK keeps the receiver and the arguments `$dd_entry` gets.** `$dd_return` and `$dd_throw` only get them again when they may have changed: the arguments when the function may reassign a parameter, and the receiver in arrow functions inside derived class constructors, where `this` is only available once `super()` returns. `$dd_catch` always gets them, because Exception Replay needs them when no probe is active.
 - **`$dd_catch` reports exceptions to probes too.** In builds with [`exceptionReplay`](#livedebuggerexceptionreplay), it's the only hook an exception reaches, so the SDK defines it whenever it defines `$dd_probes2`, and reports the exception to the handle's probes whether or not Exception Replay is enabled.

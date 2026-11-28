@@ -582,7 +582,10 @@ function injectInstrumentation(
     // using `typeof`, which minifiers turn into a relational string comparison that
     // engines don't fast-path. It adds no string literal, which RUM privacy would
     // collect, and keeps the bare call whose function ID RUM privacy leaves inline.
-    const probeDecl = `let ${probeVarName} = globalThis.${LIVE_DEBUGGER_PROBES_FUNCTION} !== void 0 && ${LIVE_DEBUGGER_PROBES_FUNCTION}('${escapedFunctionId}');`;
+    // It tests the value's truthiness rather than comparing it with `void 0`, which
+    // parses faster but costs a few nanoseconds more per call in some of V8's tiers;
+    // see CONTRIBUTING.md.
+    const probeDecl = `let ${probeVarName} = globalThis.${LIVE_DEBUGGER_PROBES_FUNCTION} && ${LIVE_DEBUGGER_PROBES_FUNCTION}('${escapedFunctionId}');`;
     const entryCall = `if (${probeVarName}) ${probeVarName} = $dd_entry(${probeVarName}, ${receiverArg}${argsArg});`;
     // Exception Replay calls `$dd_catch` for every exception leaving the function, whether or not
     // a probe is active, so the SDK can capture the arguments of each frame the exception passes
@@ -591,7 +594,7 @@ function injectInstrumentation(
     // ignores it. The guard and the bare call with a literal function ID follow `$dd_probes2`, for
     // the same reasons.
     const throwHook = exceptionReplay
-        ? `if (globalThis.${LIVE_DEBUGGER_CATCH_FUNCTION} !== void 0) ${LIVE_DEBUGGER_CATCH_FUNCTION}('${escapedFunctionId}', $dd_e, ${receiverArg}, ${hasParams ? entryArgs : 'void 0'}, ${probeVarName});`
+        ? `if (globalThis.${LIVE_DEBUGGER_CATCH_FUNCTION}) ${LIVE_DEBUGGER_CATCH_FUNCTION}('${escapedFunctionId}', $dd_e, ${receiverArg}, ${hasParams ? entryArgs : 'void 0'}, ${probeVarName});`
         : `if (${probeVarName}) ${LIVE_DEBUGGER_THROW_FUNCTION}(${probeVarName}, $dd_e${formatOptionalArguments([exitArgs, exitReceiver])});`;
     const catchBlock = `catch($dd_e) { ${throwHook} throw $dd_e; }`;
 

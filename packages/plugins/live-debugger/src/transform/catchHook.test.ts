@@ -140,7 +140,7 @@ describe('Exception Replay catch hook', () => {
         expect(throwCalls).toHaveLength(0);
     });
 
-    it('should pass false as the handle when the SDK does not define $dd_probes2', () => {
+    it('should pass no handle when the SDK does not define $dd_probes2', () => {
         const { catchCalls } = runInstrumented(
             'function f() { throw new Error("boom"); }',
             'try { f(); } catch {}',
@@ -148,7 +148,7 @@ describe('Exception Replay catch hook', () => {
         );
 
         expect(catchCalls).toHaveLength(1);
-        expect(catchCalls[0].handle).toBe(false);
+        expect(catchCalls[0].handle).toBeUndefined();
     });
 
     it('should pass the invocation handle instead of calling $dd_throw when a probe is active', () => {

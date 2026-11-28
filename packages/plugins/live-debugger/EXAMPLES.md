@@ -48,7 +48,7 @@ function add(a, b) {
 
 // After
 function add(a, b) {
-    let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/utils.js;add');
+    let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/utils.js;add');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b});
@@ -69,7 +69,7 @@ const double = (x) => x * 2;
 
 // After
 const double = (x) => {
-    let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/utils.js;double');
+    let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/utils.js;double');
     try {
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});
         const $dd_rv0 = x * 2;
@@ -90,7 +90,7 @@ const getObj = (x) => ({key: x});
 
 // After
 const getObj = (x) => {
-    let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/utils.js;getObj');
+    let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/utils.js;getObj');
     try {
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});
         const $dd_rv0 = {key: x};
@@ -113,7 +113,7 @@ function getTime() {
 
 // After
 function getTime() {
-    let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/utils.js;getTime');
+    let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/utils.js;getTime');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this);
@@ -136,7 +136,7 @@ function getTime() {
 
 // After
 function getTime() {
-    let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/utils.js;getTime');
+    let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/utils.js;getTime');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this);
@@ -159,7 +159,7 @@ function log(msg) {
 
 // After
 function log(msg) {
-    let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/utils.js;log');
+    let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/utils.js;log');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {msg});
@@ -185,7 +185,7 @@ function earlyExit(x) {
 
 // After
 function earlyExit(x) {
-    let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/utils.js;earlyExit');
+    let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/utils.js;earlyExit');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});
@@ -225,7 +225,7 @@ function abs(x) {
 
 // After
 function abs(x) {
-    let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/utils.js;abs');
+    let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/utils.js;abs');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});
@@ -253,7 +253,7 @@ function sign(x) {
 
 // After
 function sign(x) {
-    let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/utils.js;sign');
+    let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/utils.js;sign');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});
@@ -284,7 +284,7 @@ function f(flag) {
 
 // After
 function f(flag) {
-    let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/utils.js;f');
+    let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/utils.js;f');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {flag});
@@ -315,7 +315,7 @@ function clamp(value, max) {
 
 // After
 function clamp(value, max) {
-    let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/utils.js;clamp');
+    let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/utils.js;clamp');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {value, max});
@@ -355,7 +355,7 @@ class Button extends Component {
     constructor(props) {
         let $dd_t;
         const handleClick = () => {
-            let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/Button.js;Button.constructor/handleClick');
+            let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/Button.js;Button.constructor/handleClick');
             try {
                 if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, $dd_t);
                 const $dd_rv0 = this.props.onClick();
@@ -388,7 +388,7 @@ class Widget extends Base {
     constructor(items) {
         let $dd_t;
         ($dd_t = super(items.map((x) => {
-            let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/widget.js;Widget.constructor/<anonymous>');
+            let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/widget.js;Widget.constructor/<anonymous>');
             try {
                 if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, $dd_t, {x});
                 const $dd_rv0 = x * 2;
@@ -419,7 +419,7 @@ class Widget extends Base {
     constructor(args) {
         let $dd_t;
         const init = () => {
-            let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/widget.js;Widget.constructor/init');
+            let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/widget.js;Widget.constructor/init');
             try {
                 if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, $dd_t);
                 const $dd_rv0 = ($dd_t = super(args));
@@ -451,7 +451,7 @@ class Widget extends Base {
 class Widget extends Base {
     constructor(items) {
         const double = function(x) {
-            let $dd_p0 = globalThis.$dd_probes2 !== void 0 && $dd_probes2('src/widget.js;Widget.constructor/double');
+            let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/widget.js;Widget.constructor/double');
             try {
                 let $dd_rv0;
                 if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});
