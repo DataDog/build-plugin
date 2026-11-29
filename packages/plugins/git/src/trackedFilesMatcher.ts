@@ -4,25 +4,58 @@
 
 import { readFileSync } from '@dd/core/helpers/fs';
 
+// Clean a source before looking it up in the tracked files.
+// Strip any '*pack' bundler prefix, Turbopack/Rspack's '[project]/'
+// and everything up to the last relative bit (eg. 'webpack:///abc/./src/a.js' => 'src/a.js').
+const BUNDLER_PREFIX_RX = /^[a-z][a-z0-9]*pack:[/.]*(?:\[project\][/.]*)?(.+[/.]{3})?/;
+
+// Remove relative path bits at the beginning ('../', './', '/', ...).
+const RELATIVE_PREFIX_RX = /^[./]*\//;
+
+const cleanPath = (str: string) => str.replace(/\\/g, '/').replace(RELATIVE_PREFIX_RX, '');
+
+export const cleanSource = (source: string, projectPath: string) => {
+    const withoutPrefix = source.replace(BUNDLER_PREFIX_RX, '');
+    const cleaned = cleanPath(withoutPrefix);
+    const cleanedProjectPath = cleanPath(projectPath);
+    const withoutProjectPath = cleaned.startsWith(cleanedProjectPath)
+        ? cleaned.slice(cleanedProjectPath.length)
+        : cleaned;
+    return cleanPath(withoutProjectPath);
+};
+
+const removeQueryParam = (source: string) => {
+    const pos = source.lastIndexOf('?');
+    return pos === -1 ? source : source.slice(0, pos);
+};
+
+const addToList = (map: Map<string, string[]>, key: string, value: string) => {
+    const list = map.get(key);
+    if (list) {
+        list.push(value);
+    } else {
+        map.set(key, [value]);
+    }
+};
+
 // TrackedFilesMatcher can compute the list of tracked files related to a particular sourcemap.
-// The current implementation simply returns all tracked files whose filename is found inside
-// the sourcemap 'sources' field.
+// It returns the tracked files each source can be linked to: the ones equal to,
+// or ending with, the cleaned source path (with and without its query parameter).
+// Sourcemaps with a 'sourceRoot' fall back to all the tracked files sharing a source's filename.
 // It is used so that we don't send every tracked files to the backend since most won't be of any use
 // for a particular sourcemap.
 export class TrackedFilesMatcher {
     // A map with tracked filenames as key and the related tracked file paths as value.
     private trackedFilenames: Map<string, string[]>;
+    // Every '/' separated suffix of the tracked files, indexed lazily per filename.
+    private trackedSubPaths = new Map<string, string[]>();
+    private indexedFilenames = new Set<string>();
 
     constructor(trackedFiles: string[]) {
         this.trackedFilenames = new Map<string, string[]>();
         for (const f of trackedFiles) {
             const filename = this.getFilename(f);
-            const list = this.trackedFilenames.get(filename);
-            if (list) {
-                list.push(f);
-            } else {
-                this.trackedFilenames.set(filename, new Array<string>(f));
-            }
+            addToList(this.trackedFilenames, filename, f);
         }
     }
 
@@ -36,6 +69,7 @@ export class TrackedFilesMatcher {
     // Looks up the sources declared in the sourcemap and return a list of related tracked files.
     public matchSourcemap(
         srcmapPath: string,
+        projectPath: string,
         onSourcesNotFound: (reason: string) => void,
     ): string[] | undefined {
         const buff = readFileSync(srcmapPath);
@@ -49,7 +83,11 @@ export class TrackedFilesMatcher {
             onSourcesNotFound(`Empty 'sources' field in sourcemap.`);
             return undefined;
         }
-        const filtered = this.matchSources(sources);
+        // Sources are resolved against a non-empty 'sourceRoot' first,
+        // in which case the cleaned paths aren't reliable.
+        const filtered = srcmapObj.sourceRoot
+            ? this.matchFilenames(sources)
+            : this.matchSources(sources, projectPath);
         if (filtered.length === 0) {
             onSourcesNotFound(
                 `${sources.map(this.displaySource).join(', ')} not in the tracked files.`,
@@ -60,7 +98,46 @@ export class TrackedFilesMatcher {
         return filtered;
     }
 
-    public matchSources(sources: string[]): string[] {
+    // Return the tracked files the sources can be linked to.
+    public matchSources(sources: string[], projectPath: string): string[] {
+        const matched = new Set<string>();
+        for (const source of sources) {
+            const cleaned = cleanSource(source, projectPath);
+            const withoutQuery = removeQueryParam(cleaned);
+            const subPaths = new Set([cleaned, withoutQuery]);
+            for (const subPath of subPaths) {
+                const trackedFiles = this.getSubPathMatches(subPath);
+                for (const trackedFile of trackedFiles) {
+                    matched.add(trackedFile);
+                }
+            }
+        }
+
+        return Array.from(matched);
+    }
+
+    // A tracked file only matches if it is the path or ends with '/<path>'.
+    private getSubPathMatches(subPath: string): string[] {
+        const filename = this.getFilename(subPath);
+        if (!this.indexedFilenames.has(filename)) {
+            this.indexedFilenames.add(filename);
+            const trackedFiles = this.trackedFilenames.get(filename) ?? [];
+            for (const trackedFile of trackedFiles) {
+                // 'a/b/c.ts' is indexed under 'a/b/c.ts', 'b/c.ts' and 'c.ts'.
+                let start = 0;
+                do {
+                    const suffix = trackedFile.slice(start);
+                    addToList(this.trackedSubPaths, suffix, trackedFile);
+                    start = trackedFile.indexOf('/', start) + 1;
+                } while (start !== 0);
+            }
+        }
+
+        return this.trackedSubPaths.get(subPath) ?? [];
+    }
+
+    // Return all the tracked files sharing a filename with the sources.
+    public matchFilenames(sources: string[]): string[] {
         let filtered: string[] = [];
         const filenameAlreadyMatched = new Set<string>();
         for (const source of sources) {
