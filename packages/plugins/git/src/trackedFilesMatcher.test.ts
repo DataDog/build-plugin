@@ -76,6 +76,49 @@ describe('Git Plugin TrackedFilesMatcher', () => {
                 projectPath: '',
                 expected: 'src/a.vue?821e',
             },
+            {
+                description: 'keep catch-all route segments',
+                source: 'webpack://_N_E/./src/app/[...slug]/page.tsx',
+                projectPath: '',
+                expected: 'src/app/[...slug]/page.tsx',
+            },
+            {
+                description: 'keep optional catch-all route segments',
+                source: 'webpack://_N_E/./pages/[[...slug]].tsx',
+                projectPath: '',
+                expected: 'pages/[[...slug]].tsx',
+            },
+            {
+                description: 'keep catch-all route segments after the turbopack project prefix',
+                source: 'turbopack:///[project]/src/app/[...slug]/page.tsx',
+                projectPath: '',
+                expected: 'src/app/[...slug]/page.tsx',
+            },
+            {
+                description: 'keep the leading dot of a dot folder',
+                source: 'webpack:///./.storybook/preview.ts',
+                projectPath: '',
+                expected: '.storybook/preview.ts',
+            },
+            {
+                description: 'keep the leading dot of a dot folder after a namespace',
+                source: 'webpack://storybook/./.storybook/preview.ts',
+                projectPath: '',
+                expected: '.storybook/preview.ts',
+            },
+            {
+                description:
+                    'keep the leading dot of a dot folder after the turbopack project prefix',
+                source: 'turbopack:///[project]/.config/a.ts',
+                projectPath: '',
+                expected: '.config/a.ts',
+            },
+            {
+                description: 'strip a parent segment after the rspack project prefix',
+                source: 'rspack:///[project]/../src/a.js',
+                projectPath: '',
+                expected: 'src/a.js',
+            },
         ];
 
         test.each(cases)('should $description', ({ source, projectPath, expected }) => {
@@ -125,6 +168,20 @@ describe('Git Plugin TrackedFilesMatcher', () => {
                 sources: ['src/.file.ts'],
                 trackedFiles: ['src/.file.ts', 'folder/.file.ts'],
                 expected: ['src/.file.ts'],
+            },
+            {
+                description: 'match catch-all routes and dot folders',
+                sources: [
+                    'webpack://_N_E/./src/app/[...slug]/page.tsx',
+                    'webpack:///./.storybook/preview.ts',
+                ],
+                trackedFiles: [
+                    'apps/web/src/app/[...slug]/page.tsx',
+                    'apps/web/src/app/other/page.tsx',
+                    '.storybook/preview.ts',
+                    'storybook/preview.ts',
+                ],
+                expected: ['apps/web/src/app/[...slug]/page.tsx', '.storybook/preview.ts'],
             },
             {
                 description: 'match after stripping the project path',

@@ -6,8 +6,10 @@ import { readFileSync } from '@dd/core/helpers/fs';
 
 // Clean a source before looking it up in the tracked files.
 // Strip any '*pack' bundler prefix, Turbopack/Rspack's '[project]/'
-// and everything up to the last relative bit (eg. 'webpack:///abc/./src/a.js' => 'src/a.js').
-const BUNDLER_PREFIX_RX = /^[a-z][a-z0-9]*pack:[/.]*(?:\[project\][/.]*)?(.+[/.]{3})?/;
+// and everything up to the last './' or '../' segment (eg. 'webpack:///abc/./src/a.js' => 'src/a.js').
+// Only whole relative segments are removed, so '[...slug]' and dot folders like '.storybook' are kept.
+const BUNDLER_PREFIX_RX =
+    /^[a-z][a-z0-9]*pack:\/*(?:\.\.?\/)*(?:\[project\]\/(?:\.\.?\/)*)?(?:.*\/\.\.?\/)?/;
 
 // Remove relative path bits at the beginning ('../', './', '/', ...).
 const RELATIVE_PREFIX_RX = /^[./]*\//;
