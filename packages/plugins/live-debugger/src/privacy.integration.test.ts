@@ -13,6 +13,8 @@ import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
 import path from 'path';
 import { runInNewContext } from 'vm';
 
+import { hashFunctionId } from './transform/functionId';
+
 // Two modules of the fixture call function declarations of columns.js while it
 // waits on its own imports: registry.js through a three-module cycle, and
 // mobile.js through a barrel re-exporting it.
@@ -239,10 +241,7 @@ describe('Live Debugger with RUM privacy', () => {
         test('Should capture probes with the same function IDs as without privacy.', () => {
             const liveDebuggerEvents = getProbeEvents('liveDebugger', target);
             const combinedEvents = getProbeEvents('combined', target);
-            const functionId = (name: string) => {
-                const functionIdPattern = new RegExp(`;${name}$`);
-                return expect.stringMatching(functionIdPattern);
-            };
+            const functionId = (name: string) => hashFunctionId(`${COLUMNS_FILE};${name}`);
 
             expect(liveDebuggerEvents.loadEvents).toEqual(
                 expect.arrayContaining([
@@ -275,7 +274,8 @@ describe('Live Debugger with RUM privacy', () => {
             const sourceMap = readFileSync(`${bundlePath}.map`);
             const traceMap = new TraceMap(sourceMap);
 
-            const functionIdIndex = code.indexOf(`${COLUMNS_FILE};getColumnTitle`);
+            const functionId = hashFunctionId(`${COLUMNS_FILE};getColumnTitle`);
+            const functionIdIndex = code.indexOf(functionId);
             const linesBefore = code.slice(0, functionIdIndex).split('\n');
             const original = originalPositionFor(traceMap, {
                 line: linesBefore.length,

@@ -51,7 +51,7 @@ export const generateSymbolTable = async ({
     readableIds,
     log,
 }: GenerateSymbolTableArgs): Promise<SymbolTable | undefined> => {
-    // Outside a git repository, function ID paths are relative to the build root instead.
+    // Outside a git repository, readable ID paths are relative to the build root instead.
     const repositoryRoot = getRepositoryRoot(buildRoot);
     if (!repositoryRoot) {
         log.warn(`Skipping ${LOG_PREFIX}: the build root isn't in a git repository.`);

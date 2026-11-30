@@ -106,7 +106,7 @@ After each production build, the plugin [uploads symbols](#symbol-upload) to Dat
 The Live Debugger plugin automatically instruments all JavaScript functions in your application at build time. It adds lightweight checks that can be activated at runtime without rebuilding your code.
 
 Each instrumented function gets:
-- A function ID that identifies the function and stays the same across builds until the function is renamed or moved
+- A short function ID, a hash of the function's file and name, which stays the same across builds until the function is renamed or moved
 - A `$dd_probes()` call that returns active probes for that function (or `undefined` if none)
 - Entry point tracking with parameter capture via `$dd_entry()`, which returns a handle identifying the current invocation
 - Return value tracking with local variable capture via `$dd_return()`
@@ -127,7 +127,7 @@ function add(a, b) {
 
 // After
 function add(a, b) {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;add');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('m1pJX-uI2AIf');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b});
@@ -136,6 +136,8 @@ function add(a, b) {
     } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }
 }
 ```
+
+`'m1pJX-uI2AIf'` is the ID of `add` in `src/utils.js`. See [Function IDs](./EXAMPLES.md#function-ids).
 
 This is the most common shape. The transform also handles arrow functions, void and bare returns, multiple returns, local-variable capture, object-literal arrow bodies, derived class constructors (`this` aliasing), anonymous functions, and more. See [**Transformation examples**](./EXAMPLES.md) for the full before/after catalog.
 
@@ -309,7 +311,7 @@ liveDebugger: {
 When `true`, every instrumented function also reports the exceptions that leave it, whether or not a probe is active, so the Browser Debugger SDK can capture the arguments of each frame an error passes through (Exception Replay). The catch block of each instrumented function calls `$dd_catch` instead of `$dd_throw`, with the function's ID and arguments, and with the invocation handle, so active probes get the exception too:
 
 ```javascript
-catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('src/utils.js;add', $dd_e, this, {a, b}, $dd_p0); throw $dd_e; }
+catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('m1pJX-uI2AIf', $dd_e, this, {a, b}, $dd_p0); throw $dd_e; }
 ```
 
 The call only runs when an exception leaves the function, so it adds no measurable cost to calls that don't throw. It repeats each function's ID and arguments, which grows the uncompressed output but compresses well. See [Bundle size impact](#bundle-size-impact), and the [Exception Replay examples](./EXAMPLES.md#exception-replay).
@@ -364,7 +366,7 @@ The instrumented code calls four global functions at runtime: `$dd_probes`, `$dd
 Every instrumented function only calls `$dd_probes` when it is defined:
 
 ```javascript
-let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;add');
+let $dd_p0 = globalThis.$dd_probes && $dd_probes('m1pJX-uI2AIf');
 ```
 
 This ensures that instrumented code never crashes, even if the SDK has not been loaded. Without the SDK, `$dd_p0` is falsy, which causes all `$dd_entry`, `$dd_return`, and `$dd_throw` calls to be skipped (they are guarded by `if (probe)` checks). The `$dd_catch` call has its own `globalThis.$dd_catch` guard, so it's skipped until the SDK defines it.
@@ -395,7 +397,7 @@ Each instrumented function holds a single binding that identifies the call curre
 
 ```js
 function add(a, b) {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/math.ts;add');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('BdQXoSdKDDIx');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b});

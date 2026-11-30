@@ -61,7 +61,13 @@ When adding or changing `liveDebugger` configuration, update [`src/types.ts`](./
 
 ## Function IDs
 
-Every instrumented function passes its ID to `$dd_probes`. Outside the plugin, IDs are opaque: Datadog stores them with the symbols and the Browser Debugger SDK matches probes on them, so the format can change here alone. [`src/transform/functionId.ts`](./src/transform/functionId.ts) generates them during the transform's traversal, and [`EXAMPLES.md`](./EXAMPLES.md#function-ids) describes the format.
+Every instrumented function passes its ID to `$dd_probes`, and to `$dd_catch` with Exception Replay. Outside the plugin, IDs are opaque: Datadog stores them with the symbols and the Browser Debugger SDK matches probes on them, so the format can change here alone. The ID is the first 12 characters of the base64url SHA-256 of the function's readable ID, which [`src/transform/functionId.ts`](./src/transform/functionId.ts) generates during the transform's traversal, and [`EXAMPLES.md`](./EXAMPLES.md#function-ids) describes.
+
+- The code repeats the ID in every instrumented function, and readable IDs are long in large applications, where paths are deep: 115 characters on average in a sample of 15,000 files of a large application. Applications that serve or cache files without compressing them pay for every byte. On that sample, hashes cut the code that the instrumentation adds from 17.4 to 11.0 MB, or from 27.0 to 14.3 MB with Exception Replay, and V8's added parse time by 1 to 9%, or 17 to 27% with Exception Replay. Hashes compress worse than paths, though: the gzipped code grows from 1.78 to 2.04 MB, or from 2.37 to 2.51 MB with Exception Replay.
+- 72 bits keep collisions negligible: a build with a million functions has about one chance in ten billion of having one. The hash is stable across builds because the readable ID is, and changing how it's computed changes every function's ID.
+- Only the symbols say which function an ID stands for, so the Browser Debugger SDK can't tell the file or the name of a function from its ID.
+
+Readable IDs:
 
 - The path part is computed once per module by [`getFunctionIdPath`](./src/paths.ts): the query string is removed, Yarn PnP virtual folders are resolved, and the path is made relative to the git repository root, or to the build root outside a repository. Symlinks are only resolved for files outside the root, so most modules don't touch the file system.
 - The name part has no line numbers, so a function keeps its ID when the code around it changes. Duplicate qualified names get a `#<n>` suffix in traversal order. The suffix is assigned before any skip check, so `namedOnly`, `functionTypes`, and skip comments don't change the IDs of other functions.
@@ -88,7 +94,9 @@ How it works:
 - After a one-off build, outside watch mode and dev servers, the plugin scans the text of every emitted JavaScript chunk, without parsing it. It doesn't use the transform hook, which doesn't run for modules restored from a persistent cache and doesn't know which functions tree-shaking removes.
 - Every instrumented function has exactly one `$dd_probes('<id>')` call at the start of its body and one call at its end: `$dd_throw(`, or `$dd_catch(` with Exception Replay. The scan pairs them like brackets, which also gives each function's parent.
 - The transform anchors the `$dd_probes` call to the original body's opening brace, which gives the start line through the chunk's final source map. The end line is the last mapped position up to the `$dd_throw` or `$dd_catch` call: for block bodies that's the closing brace. The code appended after an arrow function's expression body has no mapping, and minifiers leave some tokens unmapped, so the closest mapped token before it is used instead.
-- The path and display name come from the function ID, whose path the transform already made relative to the git root. Without a git repository, no symbols are collected.
+- The path and display name come from the readable ID that the function ID is the hash of, whose path the transform already made relative to the git root. Without a git repository, no symbols are collected.
+- The transform keeps each module's readable IDs with the module, where the bundler caches them with its code, so modules that come from a cache keep them too. [`src/symbol-table/readable-ids.ts`](./src/symbol-table/readable-ids.ts) keeps them in the module's `buildInfo` with webpack and Rspack, and reads them back in every compilation's `finishModules`, child compilations included. With Rollup and Vite, the transform returns them as the module's `meta`, read back in `buildEnd`. esbuild has no persistent cache, so they go to memory. Modules keep them in every build, because a later build can reuse their cache, but only builds that upload or dump the symbols collect them.
+- A function whose readable ID no module kept, for instance because a bundler's cache dropped it, is left out of the symbols with a warning.
 - Each chunk's debug ID is read from the runtime bootstrap, when debug IDs are enabled, to record which chunks contain each file.
 
 When changing instrumentation output, keep exactly one `$dd_probes` call at the start and one `$dd_throw` or `$dd_catch` call at the end of every instrumented function, anchored to the body's braces. [`src/symbolTable.integration.test.ts`](./src/symbolTable.integration.test.ts) checks the symbols on every bundler.
@@ -99,6 +107,7 @@ Known limitations:
 - In minified builds, the end line of an arrow function's expression body is the last line the minifier keeps mapped, which can be before the real end.
 - Helpers that compilers inject, such as `_define_property`, have no original source, so they have no line range.
 - On webpack and Rspack, files that reach the plugin without a source map from an earlier loader get shifted line numbers.
+- The readable IDs are known to survive the caches of webpack 5.100, Rspack 1.4 and 2.3, and Rollup 4. Vite 6 and 8 have no persistent build cache. Other versions haven't been tested.
 
 ## Consumer build canary
 
