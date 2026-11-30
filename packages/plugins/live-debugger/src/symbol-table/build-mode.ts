@@ -12,6 +12,9 @@ export type BuildModeTracker = {
     // Whether the build is one of the worker builds that Vite runs within another build. A plugin
     // instance that a build shares with its workers counts as the build's.
     isViteWorker: () => boolean;
+    // Whether the current build wrote its output. Vite's worker builds only generate theirs, which
+    // the build they run in writes. Always true for other bundlers.
+    hasWrittenOutput: () => boolean;
 };
 
 // Track whether the build is a one-off build, as opposed to watch mode or a dev server.
@@ -21,6 +24,7 @@ export const createBuildModeTracker = (): BuildModeTracker => {
     let esbuildBuildCount = 0;
     let hasViteBuildConfig = false;
     let isViteWorker = false;
+    let hasWrittenOutput = true;
 
     return {
         hooks: {
@@ -55,10 +59,15 @@ export const createBuildModeTracker = (): BuildModeTracker => {
                 },
                 buildStart() {
                     isContinuousBuild ||= this.meta.watchMode;
+                    hasWrittenOutput = false;
+                },
+                writeBundle() {
+                    hasWrittenOutput = true;
                 },
             },
         },
         isOneOffBuild: () => !isContinuousBuild && !isCompilerWatching(),
         isViteWorker: () => isViteWorker,
+        hasWrittenOutput: () => hasWrittenOutput,
     };
 };

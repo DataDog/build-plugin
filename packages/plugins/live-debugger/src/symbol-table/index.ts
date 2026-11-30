@@ -304,7 +304,8 @@ export const getSymbolTablePlugin = (
         rollup: { ...buildMode.hooks.rollup, ...readableIdStore.hooks.rollup },
         vite: { ...buildMode.hooks.vite, ...readableIdStore.hooks.vite },
         async buildReport(report) {
-            if (!isTableBuild()) {
+            // A plugin instance that a Vite build shares with its workers also reports their builds.
+            if (!isTableBuild() || !buildMode.hasWrittenOutput()) {
                 return;
             }
 
