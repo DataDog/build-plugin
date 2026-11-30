@@ -6,6 +6,7 @@ import type { Assign } from '@dd/core/types';
 
 import type { RumInitConfiguration } from './browserSdkTypes';
 import type { PrivacyOptions, PrivacyOptionsWithDefaults } from './privacy/types';
+import type { ReactOptions, ReactOptionsWithDefaults } from './react/types';
 
 type DebugIdSourceCodeContextOptions = {
     debugId: true;
@@ -30,6 +31,7 @@ export type RumOptions = {
     sdk?: SDKOptions;
     privacy?: PrivacyOptions;
     sourceCodeContext?: SourceCodeContextOptions;
+    react?: ReactOptions;
 };
 
 export type SDKOptions = Assign<
@@ -70,6 +72,7 @@ export type RumOptionsWithDefaults = {
     sdk?: SDKOptionsWithDefaults;
     privacy?: PrivacyOptionsWithDefaults;
     sourceCodeContext?: SourceCodeContextOptions;
+    react?: ReactOptionsWithDefaults;
 };
 
 export type RumOptionsWithSdk = Assign<RumOptionsWithDefaults, { sdk: SDKOptionsWithDefaults }>;

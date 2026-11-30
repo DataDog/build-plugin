@@ -4,9 +4,11 @@
 
 import type { Logger, Options, OptionsWithDefaults } from '@dd/core/types';
 import chalk from 'chalk';
+import path from 'path';
 
 import { CONFIG_KEY, PLUGIN_NAME } from './constants';
 import type { PrivacyOptionsWithDefaults } from './privacy/types';
+import type { ReactOptionsWithDefaults } from './react/types';
 import type {
     RumOptions,
     RumOptionsWithDefaults,
@@ -24,10 +26,12 @@ export const validateOptions = (
     const sdkResults = validateSDKOptions(options);
     const privacyResults = validatePrivacyOptions(options);
     const sourceCodeContextResults = validateSourceCodeContextOptions(options);
+    const reactResults = validateReactOptions(options);
 
     errors.push(...sdkResults.errors);
     errors.push(...privacyResults.errors);
     errors.push(...sourceCodeContextResults.errors);
+    errors.push(...reactResults.errors);
 
     // Throw if there are any errors.
     if (errors.length) {
@@ -41,6 +45,7 @@ export const validateOptions = (
         sdk: undefined,
         privacy: undefined,
         sourceCodeContext: undefined,
+        react: undefined,
     };
 
     // Fill in the defaults.
@@ -64,6 +69,10 @@ export const validateOptions = (
 
     if (sourceCodeContextResults.config) {
         toReturn.sourceCodeContext = sourceCodeContextResults.config;
+    }
+
+    if (reactResults.config) {
+        toReturn.react = reactResults.config;
     }
 
     return toReturn;
@@ -199,4 +208,44 @@ export const validateSourceCodeContextOptions = (
         };
     }
     return toReturn;
+};
+
+export const validateReactOptions = (
+    options: OptionsWithDefaults,
+): ToReturn<ReactOptionsWithDefaults> => {
+    const reactOptions = options[CONFIG_KEY]?.react;
+    if (!reactOptions || reactOptions.enable === false) {
+        return { errors: [] };
+    }
+
+    const service = options.metadata?.service;
+    const version = options.metadata?.version;
+    if (!service || !version) {
+        return {
+            errors: [
+                `${chalk.bold.red('rum.react')} requires ${chalk.bold('metadata.service')} and ${chalk.bold('metadata.version')}.`,
+            ],
+        };
+    }
+
+    return {
+        errors: [],
+        config: {
+            include: reactOptions.include ?? [/\.(?:c|m)?(?:j|t)sx?$/],
+            exclude: reactOptions.exclude ?? [
+                /\/node_modules\//,
+                /\.preval\./,
+                /^[!@#$%^&*()=+~`-]/,
+            ],
+            namespace: reactOptions.namespace ?? service,
+            service,
+            version,
+            catalogue: {
+                outputFile: path.resolve(
+                    reactOptions.catalogue?.outputFile ?? '.datadog/react-catalogue.json',
+                ),
+                upload: reactOptions.catalogue?.upload ?? true,
+            },
+        },
+    };
 };

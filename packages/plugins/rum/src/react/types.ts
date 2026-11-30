@@ -1,0 +1,76 @@
+// Unless explicitly stated otherwise all files in this repository are licensed under the MIT License.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2019-Present Datadog, Inc.
+
+export type ReactOptions = {
+    enable?: boolean;
+    include?: (string | RegExp)[];
+    exclude?: (string | RegExp)[];
+    // Prefix hashed into component IDs, so separate apps on one page get distinct IDs.
+    // Defaults to `metadata.service`.
+    namespace?: string;
+    catalogue?: {
+        // Where to write the catalogue. Keep it out of the deployed output: it holds source names.
+        outputFile?: string;
+        // Upload to `DD_REACT_CATALOGUE_INTAKE_URL` after the build. Defaults to true.
+        upload?: boolean;
+    };
+};
+
+export type ReactOptionsWithDefaults = {
+    include: (string | RegExp)[];
+    exclude: (string | RegExp)[];
+    namespace: string;
+    service: string;
+    version: string;
+    catalogue: {
+        outputFile: string;
+        upload: boolean;
+    };
+};
+
+// 1-based line, 0-based column, in the original source when a source map is available.
+export type SourcePosition = [line: number, column: number];
+export type SourceRange = [start: SourcePosition, end: SourcePosition];
+
+export type ComponentKind = 'function' | 'class' | 'memo' | 'forwardRef';
+
+export type CatalogueComponent = {
+    id: string;
+    name: string;
+    // Whether the name was inferred from the file name (anonymous default exports).
+    inferred_name: boolean;
+    kind: ComponentKind;
+    file: string;
+    loc: SourceRange | null;
+    export: string | null;
+    // Static facts about the component body: hooks called, components rendered, contexts read.
+    hooks: string[];
+    renders: string[];
+    contexts: string[];
+};
+
+export type CatalogueSymbol = {
+    id: string;
+    name: string;
+    file: string;
+    loc: SourceRange | null;
+};
+
+export type ModuleEntries = {
+    components: CatalogueComponent[];
+    hooks: CatalogueSymbol[];
+    contexts: CatalogueSymbol[];
+};
+
+export type Catalogue = {
+    schema: number;
+    build_id: string;
+    service: string;
+    version: string;
+    namespace: string;
+    plugin: string;
+    components: CatalogueComponent[];
+    hooks: CatalogueSymbol[];
+    contexts: CatalogueSymbol[];
+};

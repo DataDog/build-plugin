@@ -1,0 +1,126 @@
+// Unless explicitly stated otherwise all files in this repository are licensed under the MIT License.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2019-Present Datadog, Inc.
+
+import { getDDEnvValue } from '@dd/core/helpers/env';
+import type { GlobalContext, PluginOptions } from '@dd/core/types';
+import { getFunctionIdPath, getRepositoryRoot, stripQuery } from '@dd/live-debugger-plugin/paths';
+import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping';
+import type { SourceMapInput } from '@jridgewell/trace-mapping';
+import fs from 'fs';
+import path from 'path';
+
+import { CatalogueBuilder } from './catalogue';
+import { PLUGIN_NAME } from './constants';
+import { getReactRuntimeSnippet } from './runtime';
+import { transformModule } from './transform';
+import type { PositionMapper } from './transform';
+import type { Catalogue, ReactOptionsWithDefaults } from './types';
+import { uploadCatalogue } from './upload';
+
+export { PLUGIN_NAME };
+
+export const getReactPlugin = (options: ReactOptionsWithDefaults, context: GlobalContext) => {
+    const log = context.getLogger(PLUGIN_NAME);
+    const builder = new CatalogueBuilder();
+    let repositoryRoot: string | undefined;
+    // Built lazily once every module is transformed: the chunk banners and the upload share it.
+    let catalogue: Catalogue | undefined;
+
+    const getCatalogue = () => {
+        catalogue ??= builder.build({
+            service: options.service,
+            version: options.version,
+            namespace: options.namespace,
+            plugin: `${context.bundler.name}-plugin@${context.version}`,
+        });
+        return catalogue;
+    };
+
+    const plugin: PluginOptions = {
+        name: PLUGIN_NAME,
+        // After TypeScript, JSX and the React Compiler, like the Live Debugger transform.
+        enforce: 'post',
+        transform: {
+            filter: { id: { include: options.include, exclude: options.exclude } },
+            handler(code, id) {
+                repositoryRoot ??= getRepositoryRoot(context.buildRoot) ?? context.buildRoot;
+                try {
+                    const result = transformModule({
+                        code,
+                        modulePath: getFunctionIdPath(id, repositoryRoot),
+                        absolutePath: stripQuery(id),
+                        namespace: options.namespace,
+                        toOriginalPosition: getPositionMapper(this),
+                    });
+                    catalogue = undefined;
+                    if (!result) {
+                        builder.delete(id);
+                        return null;
+                    }
+                    builder.set(id, result.entries);
+                    return { code: result.code, map: result.map };
+                } catch (error) {
+                    log.error(`React component instrumentation failed in ${id}: ${error}`, {
+                        forward: true,
+                    });
+                    return null;
+                }
+            },
+        },
+        async writeBundle() {
+            const final = getCatalogue();
+            for (const id of builder.findCollisions()) {
+                log.error(`React component ID collision on ${id}`);
+            }
+
+            await fs.promises.mkdir(path.dirname(options.catalogue.outputFile), {
+                recursive: true,
+            });
+            await fs.promises.writeFile(
+                options.catalogue.outputFile,
+                `${JSON.stringify(final, null, 2)}\n`,
+            );
+            log.info(
+                `React catalogue ${final.build_id}: ${final.components.length} components, ${final.hooks.length} hooks, ${final.contexts.length} contexts`,
+            );
+
+            const intakeUrl = getDDEnvValue('REACT_CATALOGUE_INTAKE_URL');
+            if (options.catalogue.upload && intakeUrl) {
+                await uploadCatalogue(intakeUrl, final, log);
+            }
+        },
+    };
+
+    return {
+        plugin,
+        // Per-chunk banner: evaluated when chunks are rendered, after every module is transformed.
+        getRuntimeSnippet: (_chunk: unknown) => getReactRuntimeSnippet(getCatalogue().build_id),
+    };
+};
+
+// Maps positions in the code the transform receives back to the original source, through the
+// source map of the earlier transforms when the bundler exposes it.
+function getPositionMapper(ctx: {
+    getNativeBuildContext?: () => unknown;
+    getCombinedSourcemap?: () => SourceMapInput;
+}): PositionMapper | undefined {
+    try {
+        // webpack and rspack: the previous loader's map. Rollup and Vite: unplugin passes the hook to
+        // the bundler as is, so `this` is the bundler's transform context.
+        const native = ctx.getNativeBuildContext?.() as
+            | { inputSourceMap?: SourceMapInput }
+            | undefined;
+        const map = native?.inputSourceMap ?? ctx.getCombinedSourcemap?.();
+        if (!map) {
+            return undefined;
+        }
+        const traceMap = new TraceMap(map);
+        return (line, column) => {
+            const position = originalPositionFor(traceMap, { line, column });
+            return position.line === null ? undefined : [position.line, position.column ?? 0];
+        };
+    } catch {
+        return undefined;
+    }
+}
