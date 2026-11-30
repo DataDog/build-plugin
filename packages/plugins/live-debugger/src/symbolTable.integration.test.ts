@@ -2,22 +2,32 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
+import { datadogRollupPlugin } from '@datadog/rollup-plugin';
 import { datadogRspackPlugin } from '@datadog/rspack-plugin';
 import { datadogWebpackPlugin } from '@datadog/webpack-plugin';
-import { existsSync, mkdir, outputFile, readFile, readFileSync, rm } from '@dd/core/helpers/fs';
+import { mkdir, outputFile, readFile, readFileSync, rm } from '@dd/core/helpers/fs';
 import type { BundlerName, Options } from '@dd/core/types';
 import { getOutDir, getTempWorkingDir } from '@dd/tests/_jest/helpers/env';
 import { defaultPluginOptions } from '@dd/tests/_jest/helpers/mocks';
 import { BUNDLERS, getBundlerConfig } from '@dd/tests/_jest/helpers/runBundlers';
-import { buildWithRspack, buildWithWebpack, configRspack, configWebpack } from '@dd/tools/bundlers';
+import {
+    buildWithRspack,
+    buildWithWebpack,
+    configRollup,
+    configRspack,
+    configWebpack,
+} from '@dd/tools/bundlers';
 import { execFileSync } from 'child_process';
 import fsp from 'fs/promises';
 import { glob } from 'glob';
 import nock from 'nock';
 import path from 'path';
+import type { RollupCache } from 'rollup';
+import { rollup } from 'rollup';
 
 import { SYMBOL_TABLE_PATH_ENV } from './constants';
 import type { SymbolTablePayload, SymDbScope } from './symbol-table/serialize';
+import { hashFunctionId } from './transform/functionId';
 
 type XpackCompiler = { options: { module: { rules: object[] } } };
 
@@ -35,6 +45,26 @@ const APP_DIR = 'app';
 const VIRTUAL_PEER_PATH = '.yarn/__virtual__/peer-virtual-0123456789/1/packages/peer/index.js';
 const XPACK_BUNDLERS: BundlerName[] = ['webpack', 'rspack'];
 const PROBE_CALL_RX = /\$dd_probes\((['"`])(.*?)\1\)/g;
+// The readable IDs of some of the fixture's functions, with paths relative to the repository root.
+const EXPECTED_FUNCTIONS = [
+    { readableId: 'app/src/math.js;add', sourceFile: 'app/src/math.js', name: 'add' },
+    { readableId: 'app/src/math.js;add/double', sourceFile: 'app/src/math.js', name: 'double' },
+    {
+        readableId: 'app/src/main.js;<anonymous>',
+        sourceFile: 'app/src/main.js',
+        name: '<anonymous>',
+    },
+    {
+        readableId: 'packages/lib/index.js;libGreet',
+        sourceFile: 'packages/lib/index.js',
+        name: 'libGreet',
+    },
+    {
+        readableId: 'packages/peer/index.js;peerHello',
+        sourceFile: 'packages/peer/index.js',
+        name: 'peerHello',
+    },
+];
 
 const PEER_SOURCE = `export function peerHello() {
     return 'hello from peer';
@@ -98,6 +128,14 @@ const sourceMapLoaderPlugin = {
         compiler.options.module.rules.unshift({ test: /\.js$/, loader: SOURCE_MAP_LOADER });
     },
 };
+
+// A webpack and Rspack loader that records each module it builds, as opposed to taking from a cache.
+const MODULE_BUILD_RECORDER = `const fs = require('fs');
+module.exports = function recordModuleBuild(source, map) {
+    fs.appendFileSync(this.getOptions().logPath, this.resourcePath + '\\n');
+    this.callback(null, source, map);
+};
+`;
 
 const PLUGIN_OVERRIDES: Partial<Options> = {
     enableGit: false,
@@ -198,6 +236,159 @@ const getOutputFunctionIds = async (outDir: string) => {
     return [...new Set(functionIds)].sort();
 };
 
+// A build that can run twice, the second time from the first one's cache.
+type CachedBuild = {
+    // Build the fixture, and return the errors.
+    build: () => Promise<string[]>;
+    // The fixture files that the builds since the last call built, as opposed to taking from the
+    // cache.
+    takeModuleBuilds: () => Promise<string[]>;
+};
+
+const FIXTURE_FILE_PATHS = new Set(Object.keys(FIXTURE_FILES));
+
+const getFixtureFiles = (workingDir: string, filepaths: string[]) => {
+    const relativePaths = filepaths.map((filepath) => path.relative(workingDir, filepath));
+    return relativePaths.filter((relativePath) => FIXTURE_FILE_PATHS.has(relativePath));
+};
+
+// Record the fixture files that webpack or Rspack builds, with a loader that runs for every module
+// that doesn't come from the cache.
+const setUpModuleBuildRecorder = async (workingDir: string, name: string) => {
+    const loaderPath = path.resolve(workingDir, `${name}-build-recorder.cjs`);
+    const logPath = path.resolve(workingDir, `${name}-builds.log`);
+    await outputFile(loaderPath, MODULE_BUILD_RECORDER);
+    await outputFile(logPath, '');
+
+    const plugin = {
+        apply(compiler: XpackCompiler) {
+            compiler.options.module.rules.unshift({
+                test: /\.js$/,
+                loader: loaderPath,
+                options: { logPath },
+            });
+        },
+    };
+    const takeModuleBuilds = async () => {
+        const log = await readFile(logPath);
+        await outputFile(logPath, '');
+        const filepaths = log.split('\n').filter(Boolean);
+        return getFixtureFiles(workingDir, filepaths);
+    };
+
+    return { plugin, takeModuleBuilds };
+};
+
+const setUpWebpackCache = async (workingDir: string, outDir: string): Promise<CachedBuild> => {
+    const appDir = path.resolve(workingDir, APP_DIR);
+    const cacheDirectory = path.resolve(workingDir, 'webpack-cache');
+    const recorder = await setUpModuleBuildRecorder(workingDir, 'webpack');
+
+    const build = async () => {
+        const plugin = datadogWebpackPlugin({ ...defaultPluginOptions, ...PLUGIN_OVERRIDES });
+        const config = configWebpack({
+            workingDir: appDir,
+            outDir,
+            entry: { main: './src/main-xpack.js' },
+            plugins: [sourceMapLoaderPlugin, recorder.plugin, plugin],
+        });
+        config.cache = { type: 'filesystem', cacheDirectory };
+        const { errors } = await buildWithWebpack(config);
+        return errors;
+    };
+
+    return { build, takeModuleBuilds: recorder.takeModuleBuilds };
+};
+
+const setUpRspackCache = async (workingDir: string, outDir: string): Promise<CachedBuild> => {
+    const appDir = path.resolve(workingDir, APP_DIR);
+    const cacheDirectory = path.resolve(workingDir, 'rspack-cache');
+    const recorder = await setUpModuleBuildRecorder(workingDir, 'rspack');
+
+    const build = async () => {
+        const plugin = datadogRspackPlugin({ ...defaultPluginOptions, ...PLUGIN_OVERRIDES });
+        const config = configRspack({
+            workingDir: appDir,
+            outDir,
+            entry: { main: './src/main-xpack.js' },
+            plugins: [sourceMapLoaderPlugin, recorder.plugin, plugin],
+        });
+        const { errors } = await buildWithRspack({
+            ...config,
+            cache: true,
+            experiments: {
+                ...config.experiments,
+                cache: {
+                    type: 'persistent',
+                    storage: { type: 'filesystem', directory: cacheDirectory },
+                },
+            },
+        });
+        return errors;
+    };
+
+    return { build, takeModuleBuilds: recorder.takeModuleBuilds };
+};
+
+const setUpRollupCache = async (workingDir: string, outDir: string): Promise<CachedBuild> => {
+    const appDir = path.resolve(workingDir, APP_DIR);
+    let cache: RollupCache | undefined;
+    let transformedIds: string[] = [];
+    // Rollup runs no transform hook for the modules it takes from the cache.
+    const recordTransforms = {
+        name: 'record-transforms',
+        transform(code: string, id: string) {
+            transformedIds.push(id);
+            return null;
+        },
+    };
+
+    const build = async () => {
+        const plugin = datadogRollupPlugin({ ...defaultPluginOptions, ...PLUGIN_OVERRIDES });
+        const config = configRollup({
+            workingDir: appDir,
+            outDir,
+            entry: { main: './src/main.js' },
+            plugins: [recordTransforms, plugin],
+        });
+        const { output } = config;
+        if (!output || Array.isArray(output)) {
+            throw new Error('Expected a single Rollup output.');
+        }
+
+        const bundle = await rollup({ ...config, cache });
+        cache = bundle.cache;
+        await bundle.write(output);
+        await bundle.close();
+        return [];
+    };
+    const takeModuleBuilds = async () => {
+        const fixtureFiles = getFixtureFiles(workingDir, transformedIds);
+        transformedIds = [];
+        return fixtureFiles;
+    };
+
+    return { build, takeModuleBuilds };
+};
+
+const CACHE_CASES: {
+    description: string;
+    bundlerName: BundlerName;
+    setUp: (workingDir: string, outDir: string) => Promise<CachedBuild>;
+}[] = [
+    {
+        description: 'webpack | warm filesystem cache',
+        bundlerName: 'webpack',
+        setUp: setUpWebpackCache,
+    },
+    {
+        description: 'rspack | warm persistent cache',
+        bundlerName: 'rspack',
+        setUp: setUpRspackCache,
+    },
+    { description: 'rollup | warm cache', bundlerName: 'rollup', setUp: setUpRollupCache },
+];
+
 describe('Live Debugger symbol table', () => {
     const tables: Partial<Record<BundlerName, SymbolTablePayload>> = {};
     const outputFunctionIds: Partial<Record<BundlerName, string[]>> = {};
@@ -260,33 +451,37 @@ describe('Live Debugger symbol table', () => {
             expect(uniqueFunctionIds).toEqual(outputFunctionIds[bundlerName]);
         });
 
-        test('Should give function IDs a path relative to the repository root.', () => {
+        test('Should pass hashes of readable IDs relative to the repository root.', () => {
             const functionIds = outputFunctionIds[bundlerName] ?? [];
-            const unexpectedFunctionIds = functionIds.filter(
-                (functionId) =>
-                    functionId.includes('__virtual__') ||
-                    functionId.includes('?') ||
-                    functionId.startsWith('../') ||
-                    path.isAbsolute(functionId),
+            const unhashedFunctionIds = functionIds.filter(
+                (functionId) => !/^[\w-]{12}$/.test(functionId),
+            );
+            const expectedFunctionIds = EXPECTED_FUNCTIONS.map(({ readableId }) =>
+                hashFunctionId(readableId),
             );
 
-            expect(functionIds).toEqual(
-                expect.arrayContaining([
-                    'app/src/math.js;add',
-                    'app/src/math.js;add/double',
-                    'app/src/main.js;<anonymous>',
-                    'packages/lib/index.js;libGreet',
-                    'packages/peer/index.js;peerHello',
-                ]),
-            );
-            expect(unexpectedFunctionIds).toEqual([]);
+            expect(unhashedFunctionIds).toEqual([]);
+            expect(functionIds).toEqual(expect.arrayContaining(expectedFunctionIds));
+        });
 
-            // The symbol table takes the path of each function from its ID.
-            const functionsInOtherFiles = getFunctions().filter(
-                (tableFunction) =>
-                    !tableFunction.functionId.startsWith(`${tableFunction.sourceFile};`),
+        test('Should name each function from the readable ID its function ID is the hash of.', () => {
+            const functions = getFunctions();
+            const sourceFiles = functions.map((tableFunction) => tableFunction.sourceFile);
+            const unexpectedSourceFiles = sourceFiles.filter(
+                (sourceFile) =>
+                    sourceFile.includes('__virtual__') ||
+                    sourceFile.includes('?') ||
+                    sourceFile.startsWith('../') ||
+                    path.isAbsolute(sourceFile),
             );
-            expect(functionsInOtherFiles).toEqual([]);
+
+            for (const { readableId, sourceFile, name } of EXPECTED_FUNCTIONS) {
+                const functionId = hashFunctionId(readableId);
+                expect(functions).toContainEqual(
+                    expect.objectContaining({ functionId, sourceFile, name }),
+                );
+            }
+            expect(unexpectedSourceFiles).toEqual([]);
         });
 
         test('Should give each function ID a single location.', () => {
@@ -372,46 +567,59 @@ describe('Live Debugger symbol table', () => {
         }
     });
 
-    describe('webpack | warm filesystem cache', () => {
-        if (!BUNDLERS.some(({ name }) => name === 'webpack')) {
-            test.skip('webpack is not part of this run.', () => {});
+    // A second build that takes every module from the cache still names their functions, from the
+    // readable IDs that the bundler cached with each module.
+    describe.each(CACHE_CASES)('$description', ({ bundlerName, setUp }) => {
+        if (!BUNDLERS.some(({ name }) => name === bundlerName)) {
+            test.skip(`${bundlerName} is not part of this run.`, () => {});
             return;
         }
 
         let coldTable: SymbolTablePayload | undefined;
         let warmTable: SymbolTablePayload | undefined;
-        let cacheDirectory: string;
+        let coldModuleBuilds: string[] = [];
+        let warmModuleBuilds: string[] = [];
+        let warmOutputFunctionIds: string[] = [];
 
         beforeAll(async () => {
-            cacheDirectory = path.resolve(workingDir, 'webpack-cache');
-            const outDir = getOutDir(appDir, 'webpack-cache');
+            const variant = `${bundlerName}-cache`;
+            const outDir = getOutDir(appDir, variant);
+            const cachedBuild = await setUp(workingDir, outDir);
 
-            const build = async () => {
-                const plugin = datadogWebpackPlugin({
-                    ...defaultPluginOptions,
-                    ...PLUGIN_OVERRIDES,
-                });
-                const config = configWebpack({
-                    workingDir: appDir,
-                    outDir,
-                    entry: { main: './src/main-xpack.js' },
-                    plugins: [sourceMapLoaderPlugin, plugin],
-                });
-                config.cache = { type: 'filesystem', cacheDirectory };
-                const { errors } = await buildWithWebpack(config);
-                return errors;
-            };
-
-            const coldDumpPath = path.resolve(workingDir, 'symbol-table.webpack-cold.json');
-            coldTable = await buildWithSymbolTable(coldDumpPath, build);
-            const warmDumpPath = path.resolve(workingDir, 'symbol-table.webpack-warm.json');
-            warmTable = await buildWithSymbolTable(warmDumpPath, build);
+            const coldDumpPath = path.resolve(workingDir, `symbol-table.${variant}-cold.json`);
+            coldTable = await buildWithSymbolTable(coldDumpPath, cachedBuild.build);
+            coldModuleBuilds = await cachedBuild.takeModuleBuilds();
+            const warmDumpPath = path.resolve(workingDir, `symbol-table.${variant}-warm.json`);
+            warmTable = await buildWithSymbolTable(warmDumpPath, cachedBuild.build);
+            warmModuleBuilds = await cachedBuild.takeModuleBuilds();
+            warmOutputFunctionIds = await getOutputFunctionIds(outDir);
         }, 200000);
 
-        test('Should list the same functions when modules come from the cache.', () => {
-            expect(existsSync(cacheDirectory)).toBe(true);
-            expect(flattenScopes(coldTable?.scopes).length).toBeGreaterThan(0);
-            expect(warmTable).toEqual(coldTable);
+        test('Should take every module from the cache in the second build.', () => {
+            expect(coldModuleBuilds.length).toBeGreaterThan(0);
+            expect(warmModuleBuilds).toEqual([]);
+        });
+
+        test('Should name the functions of modules that come from the cache.', () => {
+            const warmFunctions = flattenScopes(warmTable?.scopes);
+            const warmFunctionIds = warmFunctions.map((tableFunction) => tableFunction.functionId);
+            const uniqueWarmFunctionIds = [...new Set(warmFunctionIds)].sort();
+
+            expect(warmOutputFunctionIds.length).toBeGreaterThan(0);
+            expect(uniqueWarmFunctionIds).toEqual(warmOutputFunctionIds);
+            expect(warmFunctions).toContainEqual(
+                expect.objectContaining({
+                    functionId: hashFunctionId('app/src/math.js;add'),
+                    sourceFile: 'app/src/math.js',
+                    name: 'add',
+                    startLine: 1,
+                    endLine: 6,
+                }),
+            );
+            // Not the whole table: Rspack's persistent cache changes the chunks' content hashes,
+            // and so their debug IDs, even when their code is the same.
+            const coldFunctions = flattenScopes(coldTable?.scopes);
+            expect(warmFunctions).toEqual(coldFunctions);
         });
     });
     // Minifiers rewrite the injected code and don't map every token, like web-ui's production builds.
