@@ -45,7 +45,8 @@ export const createBuildModeTracker = (): BuildModeTracker => {
             },
             vite: {
                 configResolved(config) {
-                    isContinuousBuild ||= config.command === 'serve';
+                    // Vite bundles each worker with a one-off Rollup build, also in watch mode.
+                    isContinuousBuild ||= config.command === 'serve' || Boolean(config.build.watch);
                     isViteWorker = config.isWorker;
                 },
                 buildStart() {

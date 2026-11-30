@@ -1526,6 +1526,14 @@ describe('transformCode', () => {
             expect(readableIds).toEqual(expected.sort());
         });
 
+        it('should not hash an ID as UTF-16 to the hash of another one as UTF-8', () => {
+            // Both are the bytes 00 D8 80 00.
+            const utf16Id = hashFunctionId('\uD800\u0080');
+            const utf8Id = hashFunctionId('\u0000؀\u0000');
+
+            expect(utf16Id).not.toBe(utf8Id);
+        });
+
         it('should give functions with different readable IDs different function IDs', () => {
             const result = transformCode({
                 ...BASE_OPTIONS,

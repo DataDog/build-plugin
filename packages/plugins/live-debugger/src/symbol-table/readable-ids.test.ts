@@ -75,26 +75,23 @@ describe('createReadableIdStore', () => {
         expect(inMemory).toEqual(expected.inMemory);
     });
 
-    test('Should give a Vite build the readable IDs of the worker builds it runs.', () => {
-        viteWorkerReadableIds.clear();
-        // The worker's own plugin instance doesn't upload symbols.
-        const workerStore = createReadableIdStore({
-            bundlerName: 'vite',
-            isTableNeeded: () => false,
-            isViteWorkerBuild: () => true,
-            isInstrumented: () => true,
-        });
+    test('Should give a Vite build the readable IDs that its worker builds collected.', () => {
         const pageStore = createReadableIdStore({
             bundlerName: 'vite',
             isTableNeeded: () => true,
             isViteWorkerBuild: () => false,
             isInstrumented: () => true,
         });
+        const workerReadableIds = Object.entries(READABLE_IDS);
 
-        workerStore.keep(BUILD_CONTEXT, READABLE_IDS);
+        // What a worker build's `generateBundle` collects.
+        viteWorkerReadableIds.clear();
+        for (const [functionId, readableId] of workerReadableIds) {
+            viteWorkerReadableIds.set(functionId, readableId);
+        }
         const pageReadableIds = [...pageStore.getReadableIds()];
         viteWorkerReadableIds.clear();
 
-        expect(pageReadableIds).toEqual(Object.entries(READABLE_IDS));
+        expect(pageReadableIds).toEqual(workerReadableIds);
     });
 });
