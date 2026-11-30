@@ -12,6 +12,8 @@ import type { LiveDebuggerOptionsWithDefaults } from '../types';
 
 import { createBuildModeTracker } from './build-mode';
 import { loadSourceMap, locateFunctions } from './locate';
+import { createReadableIdStore } from './readable-ids';
+import type { ReadableIdStore } from './readable-ids';
 import { readChunkDebugId, scanChunk } from './scan';
 import type { SymbolTablePayload } from './serialize';
 import { serializeSymbolTable } from './serialize';
@@ -25,6 +27,8 @@ const JS_OUTPUT_TYPES = new Set(['js', 'mjs', 'cjs']);
 type GenerateSymbolTableArgs = {
     outputs: Output[];
     buildRoot: string;
+    // The readable ID of each function ID that the build's modules kept.
+    readableIds: ReadonlyMap<string, string>;
     log: Logger;
 };
 
@@ -44,6 +48,7 @@ const byFilepath = (a: Output, b: Output) => {
 export const generateSymbolTable = async ({
     outputs,
     buildRoot,
+    readableIds,
     log,
 }: GenerateSymbolTableArgs): Promise<SymbolTable | undefined> => {
     // Outside a git repository, function ID paths are relative to the build root instead.
@@ -81,7 +86,10 @@ export const generateSymbolTable = async ({
         chunks.push({ filepath: output.filepath, debugId, functions });
     }
 
-    const { table, outsideModulePaths, invalidFunctionIds } = buildSymbolTable(chunks);
+    const { table, outsideModulePaths, unnamedFunctionIds, invalidReadableIds } = buildSymbolTable(
+        chunks,
+        readableIds,
+    );
 
     if (chunksWithoutSourceMap > 0) {
         log.warn(
@@ -104,10 +112,15 @@ export const generateSymbolTable = async ({
             `${LOG_PREFIX}: left out the functions of ${outsideModulePaths.size} file(s) outside the git repository, such as "${exampleModulePath}".`,
         );
     }
-    if (invalidFunctionIds.size > 0) {
-        const exampleFunctionId = getFirst(invalidFunctionIds);
+    if (unnamedFunctionIds.size > 0) {
         log.warn(
-            `${LOG_PREFIX}: left out ${invalidFunctionIds.size} function(s) with an unexpected ID, such as "${exampleFunctionId}".`,
+            `${LOG_PREFIX}: left out ${unnamedFunctionIds.size} function(s) whose name the build didn't keep, for instance because a bundler cache dropped it.`,
+        );
+    }
+    if (invalidReadableIds.size > 0) {
+        const exampleReadableId = getFirst(invalidReadableIds);
+        log.warn(
+            `${LOG_PREFIX}: left out ${invalidReadableIds.size} function(s) with an unexpected ID, such as "${exampleReadableId}".`,
         );
     }
 
@@ -168,20 +181,31 @@ export const getUploadSetup = (
     return { settings: { apiKey, site, service, version } };
 };
 
+export type SymbolTablePlugin = {
+    hooks: Partial<PluginOptions>;
+    // Keep a module's readable IDs for the symbol table; see `createReadableIdStore`.
+    keepReadableIds: ReadableIdStore['keep'];
+};
+
 /**
  * Hooks that generate the symbol table after one-off builds and upload it to SymDB. Live Debugger
  * needs the table to create probes, so the upload is on by default. When the table can't be
  * uploaded, it's only generated for the opt-in debug dump, so other builds don't do any extra work.
  * The table never fails the build.
  */
-export const getSymbolTableHooks = (
+export const getSymbolTablePlugin = (
     pluginOptions: LiveDebuggerOptionsWithDefaults,
     context: GlobalContext,
     log: Logger,
-): Partial<PluginOptions> => {
+): SymbolTablePlugin => {
     const dumpPath = process.env[SYMBOL_TABLE_PATH_ENV];
     const uploadSetup = getUploadSetup(pluginOptions, context);
     const buildMode = createBuildModeTracker();
+    const readableIdStore = createReadableIdStore({
+        bundlerName: context.bundler.name,
+        isTableNeeded: () =>
+            buildMode.isOneOffBuild() && ('settings' in uploadSetup || Boolean(dumpPath)),
+    });
 
     const upload = async (
         payload: SymbolTablePayload,
@@ -233,6 +257,7 @@ export const getSymbolTableHooks = (
             table = await generateSymbolTable({
                 outputs: report.outputs ?? [],
                 buildRoot: context.buildRoot,
+                readableIds: readableIdStore.getReadableIds(),
                 log,
             });
             payload = table && serializeSymbolTable(table, pluginOptions.version);
@@ -259,8 +284,18 @@ export const getSymbolTableHooks = (
         }
     };
 
-    return {
-        ...buildMode.hooks,
+    const hooks: Partial<PluginOptions> = {
+        esbuild: buildMode.hooks.esbuild,
+        webpack(compiler) {
+            buildMode.hooks.webpack?.(compiler);
+            readableIdStore.hooks.webpack(compiler);
+        },
+        rspack(compiler) {
+            buildMode.hooks.rspack?.(compiler);
+            readableIdStore.hooks.rspack(compiler);
+        },
+        rollup: { ...buildMode.hooks.rollup, ...readableIdStore.hooks.rollup },
+        vite: { ...buildMode.hooks.vite, ...readableIdStore.hooks.vite },
         async buildReport(report) {
             if (!buildMode.isOneOffBuild()) {
                 return;
@@ -282,4 +317,6 @@ export const getSymbolTableHooks = (
             await handling;
         },
     };
+
+    return { hooks, keepReadableIds: readableIdStore.keep };
 };

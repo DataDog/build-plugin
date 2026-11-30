@@ -15,7 +15,8 @@ import type { DecoratorSyntax, FunctionKind } from '../types';
 
 import type { BabelPath, BabelTypesModule } from './babel-path.types';
 import { resolveCjsDefaultExport } from './cjs-interop';
-import { createFunctionIdGenerator, getFunctionName } from './functionId';
+import { createFunctionIdGenerator, getFunctionName, hashFunctionId } from './functionId';
+import type { ReadableFunctionIds } from './functionId';
 import { canInstrumentFunction, shouldSkipFunction } from './instrumentation';
 import {
     assignsParameters,
@@ -145,27 +146,6 @@ function isMissingPeerDepError(error: unknown): error is NodeModuleError {
     return REQUIRED_PEER_DEPS.some((dep) => error.message.includes(dep));
 }
 
-function escapeSingleQuotedJavaScriptString(value: string): string {
-    return value.replace(/['\\\n\r\u2028\u2029]/g, (character) => {
-        switch (character) {
-            case "'":
-                return "\\'";
-            case '\\':
-                return '\\\\';
-            case '\n':
-                return '\\n';
-            case '\r':
-                return '\\r';
-            case '\u2028':
-                return '\\u2028';
-            case '\u2029':
-                return '\\u2029';
-            default:
-                return character;
-        }
-    });
-}
-
 const HAS_FUNCTION_SYNTAX = /\bfunction\b|=>|\bclass\b|\)\s*\{/;
 
 interface ReturnInfo {
@@ -194,6 +174,7 @@ interface FunctionTarget {
     useThisAlias: boolean;
     bodyParenStart: number | undefined;
     directivesEnd: number | undefined;
+    // The hash of the function's readable ID.
     functionId: string;
     probeVarName: string;
     probeIdx: string;
@@ -243,6 +224,8 @@ function getParserPlugins(decorators: DecoratorSyntax): ParserPlugin[] {
 export interface TransformResult {
     code: string;
     map?: SourceMap;
+    // The readable IDs of the instrumented functions.
+    readableIds: ReadableFunctionIds;
     failedCount: number;
     instrumentedCount: number;
     skippedByCommentCount: number;
@@ -276,6 +259,7 @@ export function transformCode(options: TransformOptions): TransformResult {
     if (containsUnsupportedImports(code)) {
         return {
             code,
+            readableIds: {},
             failedCount,
             instrumentedCount,
             skippedByCommentCount,
@@ -288,6 +272,7 @@ export function transformCode(options: TransformOptions): TransformResult {
     if (!HAS_FUNCTION_SYNTAX.test(code)) {
         return {
             code,
+            readableIds: {},
             failedCount,
             instrumentedCount,
             skippedByCommentCount,
@@ -311,6 +296,7 @@ export function transformCode(options: TransformOptions): TransformResult {
     const superCallsByConstructorNode = new Map<BabelTypes.Node, SuperCallTarget[]>();
     const functionIdPath = getFunctionIdPath(filePath, repositoryRoot);
     const functionIds = createFunctionIdGenerator(functionIdPath, babelTypes);
+    const readableIds: ReadableFunctionIds = {};
     // Offsets of the identifiers named `arguments` or `eval`, which can reassign parameters without
     // assigning their bindings. Only collected in files that may contain them.
     const parameterAliasOffsets: number[] = [];
@@ -342,7 +328,7 @@ export function transformCode(options: TransformOptions): TransformResult {
             enter(path: BabelPath<BabelTypes.Function>) {
                 totalFunctions++;
                 // Before the skip checks, so skipped functions don't change the IDs of other functions.
-                const functionId = functionIds.enterFunction(path);
+                const readableId = functionIds.enterFunction(path);
 
                 const derivedConstructor = getDerivedConstructor(path, babelTypes);
                 if (derivedConstructor) {
@@ -384,6 +370,7 @@ export function transformCode(options: TransformOptions): TransformResult {
 
                 try {
                     const node = path.node;
+                    const functionId = hashFunctionId(readableId);
                     const idx = probeVarCounter++;
                     const probeVarName = `$dd_p${idx}`;
                     const entryVars = getParameterNames(node, babelTypes);
@@ -453,6 +440,7 @@ export function transformCode(options: TransformOptions): TransformResult {
                         returns,
                     });
 
+                    readableIds[functionId] = readableId;
                     instrumentedCount++;
                 } catch (error) {
                     failedCount++;
@@ -467,6 +455,7 @@ export function transformCode(options: TransformOptions): TransformResult {
     if (instrumentedCount === 0) {
         return {
             code,
+            readableIds,
             failedCount,
             instrumentedCount,
             skippedByCommentCount,
@@ -511,6 +500,7 @@ export function transformCode(options: TransformOptions): TransformResult {
     return {
         code: s.toString(),
         map: s.generateMap({ source: filePath, hires: true }),
+        readableIds,
         failedCount,
         instrumentedCount,
         skippedByCommentCount,
@@ -571,7 +561,6 @@ function injectInstrumentation(
         return formatOptionalArguments([returnValue, locals, exitArgs, exitReceiver]);
     };
 
-    const escapedFunctionId = escapeSingleQuotedJavaScriptString(functionId);
     // `$dd_entry` swaps the probe list for a handle identifying this invocation
     // (undefined when no probe produced an entry), reusing the same binding so
     // every exit hook pairs with its own entry state, not a concurrent call's.
@@ -585,7 +574,7 @@ function injectInstrumentation(
     // It tests the value's truthiness rather than comparing it with `void 0`, which
     // parses faster but costs a few nanoseconds more per call in some of V8's tiers;
     // see CONTRIBUTING.md.
-    const probeDecl = `let ${probeVarName} = globalThis.${LIVE_DEBUGGER_PROBES_FUNCTION} && ${LIVE_DEBUGGER_PROBES_FUNCTION}('${escapedFunctionId}');`;
+    const probeDecl = `let ${probeVarName} = globalThis.${LIVE_DEBUGGER_PROBES_FUNCTION} && ${LIVE_DEBUGGER_PROBES_FUNCTION}('${functionId}');`;
     const entryCall = `if (${probeVarName}) ${probeVarName} = $dd_entry(${probeVarName}, ${receiverArg}${argsArg});`;
     // Exception Replay calls `$dd_catch` for every exception leaving the function, whether or not
     // a probe is active, so the SDK can capture the arguments of each frame the exception passes
@@ -594,7 +583,7 @@ function injectInstrumentation(
     // ignores it. The guard and the bare call with a literal function ID follow `$dd_probes`, for
     // the same reasons.
     const throwHook = exceptionReplay
-        ? `if (globalThis.${LIVE_DEBUGGER_CATCH_FUNCTION}) ${LIVE_DEBUGGER_CATCH_FUNCTION}('${escapedFunctionId}', $dd_e, ${receiverArg}, ${hasParams ? entryArgs : 'void 0'}, ${probeVarName});`
+        ? `if (globalThis.${LIVE_DEBUGGER_CATCH_FUNCTION}) ${LIVE_DEBUGGER_CATCH_FUNCTION}('${functionId}', $dd_e, ${receiverArg}, ${hasParams ? entryArgs : 'void 0'}, ${probeVarName});`
         : `if (${probeVarName}) ${LIVE_DEBUGGER_THROW_FUNCTION}(${probeVarName}, $dd_e${formatOptionalArguments([exitArgs, exitReceiver])});`;
     const catchBlock = `catch($dd_e) { ${throwHook} throw $dd_e; }`;
 

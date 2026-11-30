@@ -13,7 +13,7 @@ import { CONFIG_KEY, PLUGIN_NAME } from './constants';
 import { createFileExtensionPattern, createFileFilter } from './filter';
 import { getRepositoryRoot } from './paths';
 import { getRuntimeBootstrap } from './runtime-bootstrap';
-import { getSymbolTableHooks } from './symbol-table';
+import { getSymbolTablePlugin } from './symbol-table';
 import { transformCode } from './transform';
 import type { LiveDebuggerOptions, LiveDebuggerOptionsWithDefaults } from './types';
 import { validateOptions } from './validate';
@@ -45,6 +45,7 @@ export const getLiveDebuggerPlugin = (
     let totalFunctions = 0;
     let totalFilesWithFunctions = 0;
     let repositoryRoot: string | undefined;
+    const symbolTable = getSymbolTablePlugin(pluginOptions, context, log);
 
     // Looked up on the first transform, once the bundler has set the build root.
     const getFunctionIdRoot = () => {
@@ -118,18 +119,22 @@ export const getLiveDebuggerPlugin = (
                         result.map && inputMap
                             ? composeWithInputMap(result.map, inputMap, id, log)
                             : result.map;
+                    const meta = symbolTable.keepReadableIds(this, result.readableIds);
 
-                    return {
+                    // unplugin passes `meta` on to Rollup and Vite, though its type doesn't list it.
+                    const transformed = {
                         code: result.code,
                         map: composedMap,
+                        meta,
                     };
+                    return transformed;
                 } catch (e) {
                     log.error(`Instrumentation Error in ${id}: ${e}`, { forward: true });
                     return null;
                 }
             },
         },
-        ...getSymbolTableHooks(pluginOptions, context, log),
+        ...symbolTable.hooks,
         buildEnd: () => {
             if (totalFunctions > 0) {
                 log.info(
