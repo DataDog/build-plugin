@@ -8,7 +8,7 @@ import type { UnpluginBuildContext } from 'unplugin';
 import { READABLE_FUNCTION_IDS_KEY } from '../constants';
 import { hashFunctionId } from '../transform/functionId';
 
-import { createReadableIdStore } from './readable-ids';
+import { createReadableIdStore, viteWorkerReadableIds } from './readable-ids';
 
 const READABLE_ID = 'app/src/a.js;add';
 const READABLE_IDS = { [hashFunctionId(READABLE_ID)]: READABLE_ID };
@@ -64,8 +64,8 @@ describe('createReadableIdStore', () => {
         const store = createReadableIdStore({
             bundlerName,
             isTableNeeded: () => isTableNeeded,
+            isViteWorkerBuild: () => false,
             isInstrumented: () => true,
-            readableIds: new Map(),
         });
 
         const meta = store.keep(BUILD_CONTEXT, READABLE_IDS);
@@ -73,5 +73,28 @@ describe('createReadableIdStore', () => {
 
         expect(meta).toEqual(expected.meta);
         expect(inMemory).toEqual(expected.inMemory);
+    });
+
+    test('Should give a Vite build the readable IDs of the worker builds it runs.', () => {
+        viteWorkerReadableIds.clear();
+        // The worker's own plugin instance doesn't upload symbols.
+        const workerStore = createReadableIdStore({
+            bundlerName: 'vite',
+            isTableNeeded: () => false,
+            isViteWorkerBuild: () => true,
+            isInstrumented: () => true,
+        });
+        const pageStore = createReadableIdStore({
+            bundlerName: 'vite',
+            isTableNeeded: () => true,
+            isViteWorkerBuild: () => false,
+            isInstrumented: () => true,
+        });
+
+        workerStore.keep(BUILD_CONTEXT, READABLE_IDS);
+        const pageReadableIds = [...pageStore.getReadableIds()];
+        viteWorkerReadableIds.clear();
+
+        expect(pageReadableIds).toEqual(Object.entries(READABLE_IDS));
     });
 });

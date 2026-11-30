@@ -335,6 +335,8 @@ The upload needs:
 - a git repository with a remote, and the [git integration](/README.md#enablegit) enabled;
 - source maps, for the line numbers.
 
+With Rspack's persistent cache, use Rspack 1.4 or later. Earlier versions don't keep the function names with the modules they cache, so the symbols leave out the functions of cached modules.
+
 When something is missing, the plugin logs a warning and skips the upload. Development servers and watch mode don't upload symbols. With esbuild, they upload the first build only, because esbuild doesn't tell plugins whether it's watching. The upload never fails your build, and doesn't add anything to your build output.
 
 ## Skipped function types

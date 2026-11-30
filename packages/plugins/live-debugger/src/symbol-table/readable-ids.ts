@@ -24,20 +24,21 @@ type ModuleGraph = {
 };
 
 /**
- * The readable IDs that the Vite builds of the process collect. Vite builds each worker with its
- * own plugin instance, and adds the worker's code to the output of the build that imports it, so
- * they share them. A function ID always stands for the same readable ID, so builds can't disagree.
+ * The readable IDs of the worker builds that Vite runs within other builds of the process. Vite
+ * builds each worker with its own plugin instance, which may not upload symbols, and adds the
+ * worker's code to the output of the build that imports it, whose symbols must name the worker's
+ * functions. A function ID always stands for the same readable ID, so builds can't disagree.
  */
-export const viteReadableIds = new Map<string, string>();
+export const viteWorkerReadableIds = new Map<string, string>();
 
 type ReadableIdStoreArgs = {
     bundlerName: BundlerName;
     // Whether this build needs the symbol table, so the readable IDs.
     isTableNeeded: () => boolean;
+    // Whether this is a one-off worker build that Vite runs within another build.
+    isViteWorkerBuild: () => boolean;
     // Whether the transform instruments the module with this ID, so the module may keep some.
     isInstrumented: (moduleId: string) => boolean;
-    // Where to collect them.
-    readableIds: Map<string, string>;
 };
 
 export type ReadableIdStore = {
@@ -64,6 +65,19 @@ const getLoaderBuildInfo = (buildContext: UnpluginBuildContext): ModuleData | un
     return nativeContext.loaderContext?._module?.buildInfo;
 };
 
+// Add the readable IDs that a module kept. Cached data comes from outside, so check its shape.
+const addReadableIds = (target: Map<string, string>, readableIds: unknown) => {
+    if (typeof readableIds !== 'object' || readableIds === null) {
+        return;
+    }
+
+    for (const [functionId, readableId] of Object.entries(readableIds)) {
+        if (typeof readableId === 'string') {
+            target.set(functionId, readableId);
+        }
+    }
+};
+
 /**
  * Keep the readable IDs of each module's function IDs where the bundler caches the module, and
  * collect them back at the end of the build, so the symbol table can name the functions of modules
@@ -74,33 +88,20 @@ const getLoaderBuildInfo = (buildContext: UnpluginBuildContext): ModuleData | un
  *   as those of html-webpack-plugin or worker-loader.
  * - Rollup and Vite keep them in the module's `meta`, which Rollup's `cache` stores. They're
  *   collected when the bundle is generated: a `buildEnd` hook for these bundlers would replace the
- *   plugin's own.
+ *   plugin's own. Vite's worker builds also share them with the build they run in.
  * - esbuild has no persistent cache, and its transforms have no module to keep them with, so they
  *   go straight to memory.
  *
  * Modules keep them even in builds that don't need the symbol table, because a later build can
- * reuse their cache. Only builds that need it collect them, and only from the modules that the
- * transform instruments: on Rspack, reading the `buildInfo` of a module from the persistent cache
- * costs about 35 µs.
+ * reuse their cache. Only builds that need it collect them.
  */
 export const createReadableIdStore = ({
     bundlerName,
     isTableNeeded,
+    isViteWorkerBuild,
     isInstrumented,
-    readableIds: collectedReadableIds,
 }: ReadableIdStoreArgs): ReadableIdStore => {
-    // Add the readable IDs that a module kept. Cached data comes from outside, so check its shape.
-    const addReadableIds = (readableIds: unknown) => {
-        if (typeof readableIds !== 'object' || readableIds === null) {
-            return;
-        }
-
-        for (const [functionId, readableId] of Object.entries(readableIds)) {
-            if (typeof readableId === 'string') {
-                collectedReadableIds.set(functionId, readableId);
-            }
-        }
-    };
+    const collectedReadableIds = new Map<string, string>();
 
     // Runs for each output, which collects the same modules again, and for each Vite environment,
     // which has its own.
@@ -110,17 +111,21 @@ export const createReadableIdStore = ({
         }
 
         for (const moduleId of moduleGraph.getModuleIds()) {
-            if (isInstrumented(moduleId)) {
-                const moduleInfo = moduleGraph.getModuleInfo(moduleId);
-                addReadableIds(moduleInfo?.meta[READABLE_FUNCTION_IDS_KEY]);
-            }
+            const moduleInfo = moduleGraph.getModuleInfo(moduleId);
+            addReadableIds(collectedReadableIds, moduleInfo?.meta[READABLE_FUNCTION_IDS_KEY]);
         }
     };
 
+    // On Rspack, reading the `buildInfo` of a module from the persistent cache costs about 35 µs,
+    // so only modules that the transform instruments are read. On webpack, it's a plain property.
+    const mayKeepReadableIds = (module: CompilationModule) =>
+        bundlerName !== 'rspack' ||
+        (module.resource !== undefined && isInstrumented(module.resource));
+
     const collectCompilationModules = (modules: Iterable<CompilationModule>) => {
         for (const module of modules) {
-            if (module.resource !== undefined && isInstrumented(module.resource)) {
-                addReadableIds(module.buildInfo?.[READABLE_FUNCTION_IDS_KEY]);
+            if (mayKeepReadableIds(module)) {
+                addReadableIds(collectedReadableIds, module.buildInfo?.[READABLE_FUNCTION_IDS_KEY]);
             }
         }
     };
@@ -156,6 +161,10 @@ export const createReadableIdStore = ({
         },
         keep(buildContext, readableIds) {
             if (bundlerName === 'rollup' || bundlerName === 'vite') {
+                // Whether or not the worker build uploads symbols, the build it runs in may.
+                if (isViteWorkerBuild()) {
+                    addReadableIds(viteWorkerReadableIds, readableIds);
+                }
                 return { [READABLE_FUNCTION_IDS_KEY]: readableIds };
             }
 
@@ -163,10 +172,17 @@ export const createReadableIdStore = ({
             if (buildInfo) {
                 buildInfo[READABLE_FUNCTION_IDS_KEY] = readableIds;
             } else if (isTableNeeded()) {
-                addReadableIds(readableIds);
+                addReadableIds(collectedReadableIds, readableIds);
             }
             return undefined;
         },
-        getReadableIds: () => collectedReadableIds,
+        getReadableIds() {
+            if (bundlerName === 'vite') {
+                for (const [functionId, readableId] of viteWorkerReadableIds) {
+                    collectedReadableIds.set(functionId, readableId);
+                }
+            }
+            return collectedReadableIds;
+        },
     };
 };

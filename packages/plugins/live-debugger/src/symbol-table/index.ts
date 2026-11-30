@@ -12,7 +12,7 @@ import type { LiveDebuggerOptionsWithDefaults } from '../types';
 
 import { createBuildModeTracker } from './build-mode';
 import { loadSourceMap, locateFunctions } from './locate';
-import { createReadableIdStore, viteReadableIds } from './readable-ids';
+import { createReadableIdStore } from './readable-ids';
 import type { ReadableIdStore } from './readable-ids';
 import { readChunkDebugId, scanChunk } from './scan';
 import type { SymbolTablePayload } from './serialize';
@@ -203,14 +203,12 @@ export const getSymbolTablePlugin = (
     const dumpPath = process.env[SYMBOL_TABLE_PATH_ENV];
     const uploadSetup = getUploadSetup(pluginOptions, context);
     const buildMode = createBuildModeTracker();
-    const readableIds =
-        context.bundler.name === 'vite' ? viteReadableIds : new Map<string, string>();
     const readableIdStore = createReadableIdStore({
         bundlerName: context.bundler.name,
         isTableNeeded: () =>
             buildMode.isOneOffBuild() && ('settings' in uploadSetup || Boolean(dumpPath)),
+        isViteWorkerBuild: () => buildMode.isOneOffBuild() && buildMode.isViteWorker(),
         isInstrumented,
-        readableIds,
     });
 
     const upload = async (

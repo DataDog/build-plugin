@@ -29,6 +29,7 @@ import type { RollupCache } from 'rollup';
 import { rollup } from 'rollup';
 
 import { SYMBOL_TABLE_PATH_ENV } from './constants';
+import { viteWorkerReadableIds } from './symbol-table/readable-ids';
 import type { SymbolTablePayload, SymDbScope } from './symbol-table/serialize';
 import { hashFunctionId } from './transform/functionId';
 
@@ -659,7 +660,10 @@ describe('Live Debugger symbol table', () => {
     });
     // Vite builds each worker with its own plugin instance, and adds the worker's code to the output
     // of the build that imports it.
-    describe('vite | worker', () => {
+    describe.each([
+        { description: 'the options of the page', onlyInstruments: false },
+        { description: 'a plugin that only instruments', onlyInstruments: true },
+    ])('vite | worker with $description', ({ onlyInstruments }) => {
         if (!BUNDLERS.some(({ name }) => name === 'vite')) {
             test.skip('vite is not part of this run.', () => {});
             return;
@@ -668,10 +672,21 @@ describe('Live Debugger symbol table', () => {
         let workerTable: SymbolTablePayload | undefined;
 
         beforeAll(async () => {
-            const outDir = getOutDir(appDir, 'vite-worker');
-            const dumpPath = path.resolve(workingDir, 'symbol-table.vite-worker.json');
+            const variant = onlyInstruments ? 'vite-worker-instrument' : 'vite-worker';
+            const outDir = getOutDir(appDir, variant);
+            const dumpPath = path.resolve(workingDir, `symbol-table.${variant}.json`);
             const getPlugin = () =>
                 datadogVitePlugin({ ...defaultPluginOptions, ...PLUGIN_OVERRIDES });
+            // Created before the dump is turned on, and without what the upload needs, so it
+            // doesn't need the symbols itself.
+            const instrumentingPlugin = datadogVitePlugin({
+                ...defaultPluginOptions,
+                enableGit: false,
+                liveDebugger: {},
+            });
+            const getWorkerPlugin = () => (onlyInstruments ? instrumentingPlugin : getPlugin());
+            // The other case's worker build fills the same map.
+            viteWorkerReadableIds.clear();
 
             workerTable = await buildWithSymbolTable(dumpPath, async () => {
                 const pagePlugin = getPlugin();
@@ -683,7 +698,7 @@ describe('Live Debugger symbol table', () => {
                 });
                 const { errors } = await buildWithVite({
                     ...config,
-                    worker: { format: 'es', plugins: () => [getPlugin()] },
+                    worker: { format: 'es', plugins: () => [getWorkerPlugin()] },
                 });
                 return errors;
             });

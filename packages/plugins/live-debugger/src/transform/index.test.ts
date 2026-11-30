@@ -1514,6 +1514,18 @@ describe('transformCode', () => {
             expect(hashFunctionId('a.js;f')).toBe('5Pu6jBG8WD7X');
         });
 
+        it('should give names that differ only in a lone surrogate different IDs', () => {
+            // UTF-8 encodes every lone surrogate as U+FFFD.
+            const result = transformCode({
+                ...BASE_OPTIONS,
+                code: "const obj = { '\\uD800'() { return 1; }, '\\uD801'() { return 2; }, '\\uFFFD'() { return 3; } };",
+            });
+            const readableIds = Object.values(result.readableIds).sort();
+            const expected = ['src/utils.ts;\uD800', 'src/utils.ts;\uD801', 'src/utils.ts;�'];
+
+            expect(readableIds).toEqual(expected.sort());
+        });
+
         it('should give functions with different readable IDs different function IDs', () => {
             const result = transformCode({
                 ...BASE_OPTIONS,

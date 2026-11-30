@@ -16,13 +16,19 @@ import {
 
 import type { BabelPath, BabelTypesModule } from './babel-path.types';
 
+// A UTF-16 surrogate without its pair, which UTF-8 can't encode.
+const LONE_SURROGATE_RX = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
 /**
  * Return the function ID that the instrumented code and the symbol table use for a readable
- * function ID: the start of the base64url SHA-256 of it. It's stable across builds because the
- * readable ID is, and it never needs escaping in a string literal.
+ * function ID: the start of the base64url SHA-256 of its UTF-8. It's stable across builds because
+ * the readable ID is, and it never needs escaping in a string literal.
  */
 export function hashFunctionId(readableId: string): string {
-    const digest = createHash('sha256').update(readableId).digest('base64url');
+    // UTF-8 turns every lone surrogate into U+FFFD, so names that differ only there would share an
+    // ID. Only string keys can hold one, and their IDs are hashed as UTF-16 instead.
+    const encoding = LONE_SURROGATE_RX.test(readableId) ? 'utf16le' : 'utf8';
+    const digest = createHash('sha256').update(readableId, encoding).digest('base64url');
     return digest.slice(0, FUNCTION_ID_HASH_LENGTH);
 }
 
