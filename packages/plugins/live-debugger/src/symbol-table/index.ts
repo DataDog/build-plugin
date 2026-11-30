@@ -203,10 +203,12 @@ export const getSymbolTablePlugin = (
     const dumpPath = process.env[SYMBOL_TABLE_PATH_ENV];
     const uploadSetup = getUploadSetup(pluginOptions, context);
     const buildMode = createBuildModeTracker();
+    // Vite's worker builds have no output of their own: the build they run in emits their code and
+    // uploads their symbols.
+    const isTableBuild = () => buildMode.isOneOffBuild() && !buildMode.isViteWorker();
     const readableIdStore = createReadableIdStore({
         bundlerName: context.bundler.name,
-        isTableNeeded: () =>
-            buildMode.isOneOffBuild() && ('settings' in uploadSetup || Boolean(dumpPath)),
+        isTableNeeded: () => isTableBuild() && ('settings' in uploadSetup || Boolean(dumpPath)),
         isViteWorkerBuild: () => buildMode.isOneOffBuild() && buildMode.isViteWorker(),
         isInstrumented,
     });
@@ -302,7 +304,7 @@ export const getSymbolTablePlugin = (
         rollup: { ...buildMode.hooks.rollup, ...readableIdStore.hooks.rollup },
         vite: { ...buildMode.hooks.vite, ...readableIdStore.hooks.vite },
         async buildReport(report) {
-            if (!buildMode.isOneOffBuild()) {
+            if (!isTableBuild()) {
                 return;
             }
 

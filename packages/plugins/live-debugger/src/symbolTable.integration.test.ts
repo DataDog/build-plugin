@@ -797,6 +797,7 @@ describe('Live Debugger symbol table', () => {
     describe('upload', () => {
         type UploadRequest = { path: string; apiKey: string | string[] | undefined };
         const uploads: Partial<Record<BundlerName, UploadRequest[]>> = {};
+        let viteWorkerUploads: UploadRequest[] = [];
         const buildErrors: string[] = [];
         let uploadDir: string;
         let repository: { commitSha: string; remoteUrl: string };
@@ -818,25 +819,45 @@ describe('Live Debugger symbol table', () => {
                     return [202, '{}'];
                 });
 
+            const uploadOverrides: Partial<Options> = {
+                ...PLUGIN_OVERRIDES,
+                enableGit: true,
+                metadata: { version: '1.0.0', service: 'fixture-service' },
+            };
+
             // Run the builds sequentially to ease the resources usage.
             for (const { name: bundlerName, run } of BUNDLERS) {
                 const isXpack = XPACK_BUNDLERS.includes(bundlerName);
                 const entry = { main: isXpack ? './src/main-xpack.js' : './src/main.js' };
                 const plugins = isXpack ? [sourceMapLoaderPlugin] : [];
-                const config = getBundlerConfig(
-                    bundlerName,
-                    buildRoot,
-                    {
-                        ...PLUGIN_OVERRIDES,
-                        enableGit: true,
-                        metadata: { version: '1.0.0', service: 'fixture-service' },
-                    },
-                    { entry, plugins },
-                );
+                const config = getBundlerConfig(bundlerName, buildRoot, uploadOverrides, {
+                    entry,
+                    plugins,
+                });
                 // eslint-disable-next-line no-await-in-loop
                 const { errors } = await run(buildRoot, config);
                 buildErrors.push(...errors);
                 uploads[bundlerName] = requests;
+                requests = [];
+            }
+
+            // A worker's plugin with the page's options doesn't upload the worker's symbols itself.
+            if (BUNDLERS.some(({ name }) => name === 'vite')) {
+                const getPlugin = () =>
+                    datadogVitePlugin({ ...defaultPluginOptions, ...uploadOverrides });
+                const pagePlugin = getPlugin();
+                const config = configVite({
+                    workingDir: buildRoot,
+                    outDir: getOutDir(buildRoot, 'vite-worker'),
+                    entry: { main: './src/worker-page.js' },
+                    plugins: [pagePlugin],
+                });
+                const { errors } = await buildWithVite({
+                    ...config,
+                    worker: { format: 'es', plugins: () => [getPlugin()] },
+                });
+                buildErrors.push(...errors);
+                viteWorkerUploads = requests;
                 requests = [];
             }
         }, 200000);
@@ -850,6 +871,14 @@ describe('Live Debugger symbol table', () => {
 
         test('Should build without errors.', () => {
             expect(buildErrors).toEqual([]);
+        });
+
+        test('Should upload the table once for a Vite build with workers.', () => {
+            if (!BUNDLERS.some(({ name }) => name === 'vite')) {
+                return;
+            }
+
+            expect(viteWorkerUploads).toHaveLength(1);
         });
 
         test.each(BUNDLERS)('Should upload the table once with $name.', ({ name: bundlerName }) => {
