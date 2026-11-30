@@ -661,9 +661,11 @@ describe('Live Debugger symbol table', () => {
     // Vite builds each worker with its own plugin instance, and adds the worker's code to the output
     // of the build that imports it.
     describe.each([
-        { description: 'the options of the page', onlyInstruments: false },
-        { description: 'a plugin that only instruments', onlyInstruments: true },
-    ])('vite | worker with $description', ({ onlyInstruments }) => {
+        { description: 'the options of the page', variant: 'vite-worker' },
+        { description: 'a plugin that only instruments', variant: 'vite-worker-instrument' },
+        // Vite's docs ask for new instances, but some configs reuse the page's.
+        { description: "the page's plugin instance", variant: 'vite-worker-shared' },
+    ])('vite | worker with $description', ({ variant }) => {
         if (!BUNDLERS.some(({ name }) => name === 'vite')) {
             test.skip('vite is not part of this run.', () => {});
             return;
@@ -672,7 +674,6 @@ describe('Live Debugger symbol table', () => {
         let workerTable: SymbolTablePayload | undefined;
 
         beforeAll(async () => {
-            const variant = onlyInstruments ? 'vite-worker-instrument' : 'vite-worker';
             const outDir = getOutDir(appDir, variant);
             const dumpPath = path.resolve(workingDir, `symbol-table.${variant}.json`);
             const getPlugin = () =>
@@ -684,12 +685,17 @@ describe('Live Debugger symbol table', () => {
                 enableGit: false,
                 liveDebugger: {},
             });
-            const getWorkerPlugin = () => (onlyInstruments ? instrumentingPlugin : getPlugin());
-            // The other case's worker build fills the same map.
+            // The other cases' worker builds fill the same map.
             viteWorkerReadableIds.clear();
 
             workerTable = await buildWithSymbolTable(dumpPath, async () => {
                 const pagePlugin = getPlugin();
+                const getWorkerPlugin = () => {
+                    if (variant === 'vite-worker-instrument') {
+                        return instrumentingPlugin;
+                    }
+                    return variant === 'vite-worker-shared' ? pagePlugin : getPlugin();
+                };
                 const config = configVite({
                     workingDir: appDir,
                     outDir,
@@ -798,6 +804,8 @@ describe('Live Debugger symbol table', () => {
         type UploadRequest = { path: string; apiKey: string | string[] | undefined };
         const uploads: Partial<Record<BundlerName, UploadRequest[]>> = {};
         let viteWorkerUploads: UploadRequest[] = [];
+        // The table that the Vite build with workers uploads, also written to the dump.
+        let viteWorkerTable: SymbolTablePayload | undefined;
         const buildErrors: string[] = [];
         let uploadDir: string;
         let repository: { commitSha: string; remoteUrl: string };
@@ -843,20 +851,23 @@ describe('Live Debugger symbol table', () => {
 
             // A worker's plugin with the page's options doesn't upload the worker's symbols itself.
             if (BUNDLERS.some(({ name }) => name === 'vite')) {
-                const getPlugin = () =>
-                    datadogVitePlugin({ ...defaultPluginOptions, ...uploadOverrides });
-                const pagePlugin = getPlugin();
-                const config = configVite({
-                    workingDir: buildRoot,
-                    outDir: getOutDir(buildRoot, 'vite-worker'),
-                    entry: { main: './src/worker-page.js' },
-                    plugins: [pagePlugin],
+                const dumpPath = path.resolve(uploadDir, 'symbol-table.vite-worker.json');
+                viteWorkerTable = await buildWithSymbolTable(dumpPath, async () => {
+                    const getPlugin = () =>
+                        datadogVitePlugin({ ...defaultPluginOptions, ...uploadOverrides });
+                    const pagePlugin = getPlugin();
+                    const config = configVite({
+                        workingDir: buildRoot,
+                        outDir: getOutDir(buildRoot, 'vite-worker'),
+                        entry: { main: './src/worker-page.js' },
+                        plugins: [pagePlugin],
+                    });
+                    const { errors } = await buildWithVite({
+                        ...config,
+                        worker: { format: 'es', plugins: () => [getPlugin()] },
+                    });
+                    return errors;
                 });
-                const { errors } = await buildWithVite({
-                    ...config,
-                    worker: { format: 'es', plugins: () => [getPlugin()] },
-                });
-                buildErrors.push(...errors);
                 viteWorkerUploads = requests;
                 requests = [];
             }
@@ -878,7 +889,16 @@ describe('Live Debugger symbol table', () => {
                 return;
             }
 
+            const functions = flattenScopes(viteWorkerTable?.scopes);
+            const names = functions.map(({ sourceFile, name }) => `${sourceFile}:${name}`);
+
             expect(viteWorkerUploads).toHaveLength(1);
+            expect(names).toEqual(
+                expect.arrayContaining([
+                    'app/src/worker-page.js:startWorker',
+                    'app/src/worker.js:onMessage',
+                ]),
+            );
         });
 
         test.each(BUNDLERS)('Should upload the table once with $name.', ({ name: bundlerName }) => {

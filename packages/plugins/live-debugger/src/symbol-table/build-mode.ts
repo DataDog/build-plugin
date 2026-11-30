@@ -9,7 +9,8 @@ export type BuildModeTracker = {
     // False in watch mode and on dev servers. esbuild doesn't tell plugins whether it's watching,
     // so only its first build counts as a one-off build.
     isOneOffBuild: () => boolean;
-    // Whether the build is one of the worker builds that Vite runs within another build.
+    // Whether the build is one of the worker builds that Vite runs within another build. A plugin
+    // instance that a build shares with its workers counts as the build's.
     isViteWorker: () => boolean;
 };
 
@@ -18,6 +19,7 @@ export const createBuildModeTracker = (): BuildModeTracker => {
     let isContinuousBuild = false;
     let isCompilerWatching = () => false;
     let esbuildBuildCount = 0;
+    let hasViteBuildConfig = false;
     let isViteWorker = false;
 
     return {
@@ -45,9 +47,11 @@ export const createBuildModeTracker = (): BuildModeTracker => {
             },
             vite: {
                 configResolved(config) {
-                    // Vite bundles each worker with a one-off Rollup build, also in watch mode.
-                    isContinuousBuild ||= config.command === 'serve' || Boolean(config.build.watch);
-                    isViteWorker = config.isWorker;
+                    isContinuousBuild ||= config.command === 'serve';
+                    // Vite also resolves a worker config for the plugins that `worker.plugins`
+                    // returns, which can be the build's own.
+                    hasViteBuildConfig ||= !config.isWorker;
+                    isViteWorker = config.isWorker && !hasViteBuildConfig;
                 },
                 buildStart() {
                     isContinuousBuild ||= this.meta.watchMode;
