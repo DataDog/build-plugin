@@ -171,7 +171,7 @@ const getLastMappedPosition = (
 };
 
 /**
- * Map the scanned functions to their original positions. The transform anchors the `$dd_probes2`
+ * Map the scanned functions to their original positions. The transform anchors the `$dd_probes`
  * call to the body's opening brace, and the `$dd_throw` or `$dd_catch` call to its closing brace
  * when the body is a block. When a marker isn't mapped, the closest mapped token inside the function is used.
  */

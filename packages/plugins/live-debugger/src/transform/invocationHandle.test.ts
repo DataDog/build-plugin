@@ -57,7 +57,7 @@ type EntryHook = (
 ) => InvocationHandle | undefined;
 
 interface RuntimeHooks {
-    $dd_probes2: (functionId: string) => unknown;
+    $dd_probes: (functionId: string) => unknown;
     $dd_entry: EntryHook;
     $dd_return: (
         handle: unknown,
@@ -76,7 +76,7 @@ interface RuntimeHooks {
 
 /**
  * Stand-in for the Browser Debugger SDK implementing the Option A contract:
- * `$dd_probes2` looks probes up, `$dd_entry` exchanges them for a handle that
+ * `$dd_probes` looks probes up, `$dd_entry` exchanges them for a handle that
  * identifies one invocation, and the exit hooks are given that handle back.
  *
  * `producesHandle: false` models an invocation where every probe was skipped
@@ -90,7 +90,7 @@ const createProbeRuntime = (
     let nextHandleId = 0;
 
     const hooks: RuntimeHooks = {
-        $dd_probes2: () => ['probe'],
+        $dd_probes: () => ['probe'],
         $dd_entry: (probes, self, args) => {
             if (!producesHandle) {
                 return undefined;

@@ -576,7 +576,7 @@ function injectInstrumentation(
     // (undefined when no probe produced an entry), reusing the same binding so
     // every exit hook pairs with its own entry state, not a concurrent call's.
     //
-    // The guard keeps the function from throwing where `$dd_probes2` isn't defined:
+    // The guard keeps the function from throwing where `$dd_probes` isn't defined:
     // before the Browser Debugger SDK initializes, and in global scopes without the
     // SDK, such as a sandboxed iframe or a worker. It reads `globalThis` instead of
     // using `typeof`, which minifiers turn into a relational string comparison that
@@ -591,7 +591,7 @@ function injectInstrumentation(
     // a probe is active, so the SDK can capture the arguments of each frame the exception passes
     // through. It also gets the invocation handle, so it reports the exception to the function's
     // probes too, in place of `$dd_throw`. The handle goes last, where an SDK that predates it
-    // ignores it. The guard and the bare call with a literal function ID follow `$dd_probes2`, for
+    // ignores it. The guard and the bare call with a literal function ID follow `$dd_probes`, for
     // the same reasons.
     const throwHook = exceptionReplay
         ? `if (globalThis.${LIVE_DEBUGGER_CATCH_FUNCTION}) ${LIVE_DEBUGGER_CATCH_FUNCTION}('${escapedFunctionId}', $dd_e, ${receiverArg}, ${hasParams ? entryArgs : 'void 0'}, ${probeVarName});`

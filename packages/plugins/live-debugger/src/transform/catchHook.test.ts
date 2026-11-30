@@ -36,8 +36,8 @@ interface RunResult {
 /**
  * Transform `code` and execute it with stubbed Browser Debugger SDK hooks.
  *
- * `hasProbe` controls whether `$dd_probes2` returns a probe for every function, and
- * `defineProbesHook: false` leaves `$dd_probes2` undefined, as with an SDK that predates it.
+ * `hasProbe` controls whether `$dd_probes` returns a probe for every function, and
+ * `defineProbesHook: false` leaves `$dd_probes` undefined, as with an SDK that predates it.
  * `defineCatchHook: false` leaves `$dd_catch` undefined, as before the SDK initializes or with an
  * SDK that predates Exception Replay. `script` runs after the transformed code and writes what the
  * test needs onto `out`.
@@ -71,7 +71,7 @@ const runInstrumented = (
         },
     };
     if (defineProbesHook) {
-        sandbox.$dd_probes2 = () => (hasProbe ? ['probe'] : undefined);
+        sandbox.$dd_probes = () => (hasProbe ? ['probe'] : undefined);
     }
     if (defineCatchHook) {
         sandbox.$dd_catch = (
@@ -140,7 +140,7 @@ describe('Exception Replay catch hook', () => {
         expect(throwCalls).toHaveLength(0);
     });
 
-    it('should pass no handle when the SDK does not define $dd_probes2', () => {
+    it('should pass no handle when the SDK does not define $dd_probes', () => {
         const { catchCalls } = runInstrumented(
             'function f() { throw new Error("boom"); }',
             'try { f(); } catch {}',

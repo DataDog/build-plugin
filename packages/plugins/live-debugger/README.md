@@ -107,14 +107,14 @@ The Live Debugger plugin automatically instruments all JavaScript functions in y
 
 Each instrumented function gets:
 - A function ID that identifies the function and stays the same across builds until the function is renamed or moved
-- A `$dd_probes2()` call that returns active probes for that function (or `undefined` if none)
+- A `$dd_probes()` call that returns active probes for that function (or `undefined` if none)
 - Entry point tracking with parameter capture via `$dd_entry()`, which returns a handle identifying the current invocation
 - Return value tracking with local variable capture via `$dd_return()`
 - Exception tracking via `$dd_throw()`, or via `$dd_catch()` when [`exceptionReplay`](#livedebuggerexceptionreplay) is enabled
 
 The SDK keeps the parameters that `$dd_entry()` captured, so `$dd_return()` and `$dd_throw()` only get them again when the function may reassign one. See [Reassigned parameters](./EXAMPLES.md#reassigned-parameters).
 
-The instrumentation checks whether probes are active by calling `$dd_probes2(functionId)`. When no probes are active, the function returns `undefined` and all instrumentation is skipped — only the guarded `$dd_probes2` call and a conditional check remain on the hot path. When probes exist but none of them produced an entry (sampling, entry conditions, lifetime budgets), `$dd_entry()` returns `undefined` and the return and throw hooks are skipped too. See [Invocation handles](#invocation-handles).
+The instrumentation checks whether probes are active by calling `$dd_probes(functionId)`. When no probes are active, the function returns `undefined` and all instrumentation is skipped — only the guarded `$dd_probes` call and a conditional check remain on the hot path. When probes exist but none of them produced an entry (sampling, entry conditions, lifetime budgets), `$dd_entry()` returns `undefined` and the return and throw hooks are skipped too. See [Invocation handles](#invocation-handles).
 
 **Example transformation:**
 
@@ -127,7 +127,7 @@ function add(a, b) {
 
 // After
 function add(a, b) {
-    let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/utils.js;add');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;add');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b});
@@ -357,16 +357,16 @@ If a chunk no longer fits, raise the limit, or instrument less of your code with
 
 ## Runtime requirements
 
-The instrumented code calls four global functions at runtime: `$dd_probes2`, `$dd_entry`, `$dd_return`, and `$dd_throw`, or `$dd_catch` instead of `$dd_throw` when [`exceptionReplay`](#livedebuggerexceptionreplay) is enabled. These are provided by the **Datadog Browser Debugger SDK** (`@datadog/browser-debugger`).
+The instrumented code calls four global functions at runtime: `$dd_probes`, `$dd_entry`, `$dd_return`, and `$dd_throw`, or `$dd_catch` instead of `$dd_throw` when [`exceptionReplay`](#livedebuggerexceptionreplay) is enabled. These are provided by the **Datadog Browser Debugger SDK** (`@datadog/browser-debugger`).
 
-This version of the plugin needs a Browser Debugger SDK that defines `$dd_probes2`. With an older SDK, logpoints can't fire in your build, but Exception Replay still works, and your application runs normally.
+This version of the plugin needs a matching version of the Browser Debugger SDK, because the arguments of the exit hooks changed. With an older SDK, the snapshots that logpoints take when a function returns or throws show wrong or missing values, but Exception Replay still works, and your application runs normally.
 
 ### Safe fallback when the SDK is absent
 
-Every instrumented function only calls `$dd_probes2` when it is defined:
+Every instrumented function only calls `$dd_probes` when it is defined:
 
 ```javascript
-let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/utils.js;add');
+let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;add');
 ```
 
 This ensures that instrumented code never crashes, even if the SDK has not been loaded. Without the SDK, `$dd_p0` is falsy, which causes all `$dd_entry`, `$dd_return`, and `$dd_throw` calls to be skipped (they are guarded by `if (probe)` checks). The `$dd_catch` call has its own `globalThis.$dd_catch` guard, so it's skipped until the SDK defines it.
@@ -397,7 +397,7 @@ Each instrumented function holds a single binding that identifies the call curre
 
 ```js
 function add(a, b) {
-    let $dd_p0 = globalThis.$dd_probes2 && $dd_probes2('src/math.ts;add');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/math.ts;add');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b});
@@ -406,17 +406,17 @@ function add(a, b) {
 }
 ```
 
-`$dd_probes2` returns the probes registered for the function, and `$dd_entry` exchanges them for an opaque handle identifying this one invocation. Because the binding is function-scoped, every exit path hands the exit hooks the handle belonging to their own call — so overlapping asynchronous invocations are paired correctly even when they finish out of entry order.
+`$dd_probes` returns the probes registered for the function, and `$dd_entry` exchanges them for an opaque handle identifying this one invocation. Because the binding is function-scoped, every exit path hands the exit hooks the handle belonging to their own call — so overlapping asynchronous invocations are paired correctly even when they finish out of entry order.
 
 `$dd_entry` returns `undefined` when no probe produced an entry (sampling, entry conditions, lifetime budgets). The exit guards are then false and the return and throw hooks are skipped entirely.
 
 Four properties of this contract are load-bearing for the generated code:
 
-- **The handle is opaque.** Instrumented code only stores it and passes it back. Per-invocation state belongs inside the handle, never in additional positional parameters. When no probe produced an entry, the binding holds a falsy value. If `$dd_entry` throws, it still holds what `$dd_probes2` returned.
+- **The handle is opaque.** Instrumented code only stores it and passes it back. Per-invocation state belongs inside the handle, never in additional positional parameters. When no probe produced an entry, the binding holds a falsy value. If `$dd_entry` throws, it still holds what `$dd_probes` returned.
 - **`$dd_return` returns the value it is given.** Its result *is* the instrumented function's return value, so the hooks' parameter positions cannot be reordered without changing what applications return.
 - **The SDK keeps the receiver and the arguments `$dd_entry` gets.** `$dd_return` and `$dd_throw` only get them again when they may have changed: the arguments when the function may reassign a parameter, and the receiver in arrow functions inside derived class constructors, where `this` is only available once `super()` returns. `$dd_catch` always gets them, because Exception Replay needs them when no probe is active.
-- **`$dd_catch` reports exceptions to probes too.** In builds with [`exceptionReplay`](#livedebuggerexceptionreplay), it's the only hook an exception reaches, so the SDK defines it whenever it defines `$dd_probes2`, and reports the exception to the handle's probes whether or not Exception Replay is enabled.
+- **`$dd_catch` reports exceptions to probes too.** In builds with [`exceptionReplay`](#livedebuggerexceptionreplay), it's the only hook an exception reaches, so the SDK defines it whenever it defines `$dd_probes`, and reports the exception to the handle's probes whether or not Exception Replay is enabled.
 
 ### Activating probes
 
-When the Debugger SDK loads and `DD_DEBUGGER.init()` is called, it defines `$dd_probes2` and sets up `$dd_entry`, `$dd_return`, `$dd_throw`, and `$dd_catch`. Probes begin working immediately on the next function invocation — no rebuild required. The ordering of SDK initialization vs. application code execution does not matter.
+When the Debugger SDK loads and `DD_DEBUGGER.init()` is called, it defines `$dd_probes` and sets up `$dd_entry`, `$dd_return`, `$dd_throw`, and `$dd_catch`. Probes begin working immediately on the next function invocation — no rebuild required. The ordering of SDK initialization vs. application code execution does not matter.

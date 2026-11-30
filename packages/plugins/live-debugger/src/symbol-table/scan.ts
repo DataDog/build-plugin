@@ -9,7 +9,7 @@ import { LIVE_DEBUGGER_THROW_FUNCTION } from '../constants';
 // An instrumented function found in a chunk's code.
 export type ScannedFunction = {
     functionId: string;
-    // Offset of the `$dd_probes2('<id>')` call at the start of the function's body.
+    // Offset of the `$dd_probes('<id>')` call at the start of the function's body.
     probeOffset: number;
     // Offset of the `$dd_throw(` or `$dd_catch(` call at the end of the function's body.
     endOffset: number | undefined;
@@ -195,7 +195,7 @@ const readFunctionIdArgument = (
 /**
  * Find the instrumented functions in a chunk's code, without parsing it.
  *
- * Every instrumented function contains exactly one `$dd_probes2('<id>')` call at the start of its
+ * Every instrumented function contains exactly one `$dd_probes('<id>')` call at the start of its
  * body and one call at its end, in the injected `catch`: `$dd_throw(`, or `$dd_catch('<id>', ` when
  * it was built with Exception Replay. Minifiers keep both, because they are calls to globals.
  * Pairing them like brackets gives each function's extent, and the nesting gives its enclosing
