@@ -61,7 +61,12 @@ describe('createReadableIdStore', () => {
     ];
 
     test.each(cases)('Should $description.', ({ bundlerName, isTableNeeded, expected }) => {
-        const store = createReadableIdStore({ bundlerName, isTableNeeded: () => isTableNeeded });
+        const store = createReadableIdStore({
+            bundlerName,
+            isTableNeeded: () => isTableNeeded,
+            isInstrumented: () => true,
+            readableIds: new Map(),
+        });
 
         const meta = store.keep(BUILD_CONTEXT, READABLE_IDS);
         const inMemory = [...store.getReadableIds()];

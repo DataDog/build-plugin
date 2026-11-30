@@ -37,6 +37,14 @@ const getFunction = (
 
 const toReadableId = (functionId: string) => READABLE_IDS.get(functionId) ?? functionId;
 
+// A function that a version of the plugin from before the hashes instrumented.
+const getLegacyFunction = (readableId: string, lines: [number, number]): ChunkFunction => ({
+    functionId: readableId,
+    parentIndex: undefined,
+    start: { line: lines[0], column: 0 },
+    end: { line: lines[1], column: 0 },
+});
+
 const getChunk = (
     debugId: string | undefined,
     functions: ChunkFunction[],
@@ -94,6 +102,17 @@ describe('buildSymbolTable', () => {
                 functionIds: ['app/src/a.js;inner'],
                 unnamedFunctionIds: [UNNAMED_FUNCTION_ID],
             },
+        },
+        {
+            // A cache can return modules that a version of the plugin from before the hashes built.
+            description: 'name functions whose ID is still a readable ID',
+            chunks: [
+                getChunk(DEBUG_ID_A, [
+                    getLegacyFunction('app/src/a.js;legacy', [1, 3]),
+                    getFunction('app/src/a.js;hashed', [5, 7]),
+                ]),
+            ],
+            expected: { functionIds: ['app/src/a.js;legacy', 'app/src/a.js;hashed'] },
         },
     ];
 

@@ -12,7 +12,7 @@ import type { LiveDebuggerOptionsWithDefaults } from '../types';
 
 import { createBuildModeTracker } from './build-mode';
 import { loadSourceMap, locateFunctions } from './locate';
-import { createReadableIdStore } from './readable-ids';
+import { createReadableIdStore, viteReadableIds } from './readable-ids';
 import type { ReadableIdStore } from './readable-ids';
 import { readChunkDebugId, scanChunk } from './scan';
 import type { SymbolTablePayload } from './serialize';
@@ -197,14 +197,20 @@ export const getSymbolTablePlugin = (
     pluginOptions: LiveDebuggerOptionsWithDefaults,
     context: GlobalContext,
     log: Logger,
+    // Whether the transform instruments the module with this ID.
+    isInstrumented: (moduleId: string) => boolean,
 ): SymbolTablePlugin => {
     const dumpPath = process.env[SYMBOL_TABLE_PATH_ENV];
     const uploadSetup = getUploadSetup(pluginOptions, context);
     const buildMode = createBuildModeTracker();
+    const readableIds =
+        context.bundler.name === 'vite' ? viteReadableIds : new Map<string, string>();
     const readableIdStore = createReadableIdStore({
         bundlerName: context.bundler.name,
         isTableNeeded: () =>
             buildMode.isOneOffBuild() && ('settings' in uploadSetup || Boolean(dumpPath)),
+        isInstrumented,
+        readableIds,
     });
 
     const upload = async (
@@ -253,11 +259,12 @@ export const getSymbolTablePlugin = (
         const timer = log.time('collect symbols');
         let table: SymbolTable | undefined;
         let payload: SymbolTablePayload | undefined;
+        const collectedReadableIds = readableIdStore.getReadableIds();
         try {
             table = await generateSymbolTable({
                 outputs: report.outputs ?? [],
                 buildRoot: context.buildRoot,
-                readableIds: readableIdStore.getReadableIds(),
+                readableIds: collectedReadableIds,
                 log,
             });
             payload = table && serializeSymbolTable(table, pluginOptions.version);

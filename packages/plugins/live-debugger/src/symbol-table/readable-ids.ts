@@ -14,16 +14,30 @@ export type ReadableIdsMeta = { [READABLE_FUNCTION_IDS_KEY]: ReadableFunctionIds
 // A module's `buildInfo` or `meta`, where it keeps its readable IDs.
 type ModuleData = Record<string, unknown>;
 
+// What the hooks need from a webpack or Rspack module.
+type CompilationModule = { resource?: string; buildInfo?: ModuleData };
+
 // What the hooks need from Rollup's and Vite's plugin context.
 type ModuleGraph = {
     getModuleIds: () => IterableIterator<string>;
     getModuleInfo: (moduleId: string) => { meta: ModuleData } | null;
 };
 
+/**
+ * The readable IDs that the Vite builds of the process collect. Vite builds each worker with its
+ * own plugin instance, and adds the worker's code to the output of the build that imports it, so
+ * they share them. A function ID always stands for the same readable ID, so builds can't disagree.
+ */
+export const viteReadableIds = new Map<string, string>();
+
 type ReadableIdStoreArgs = {
     bundlerName: BundlerName;
     // Whether this build needs the symbol table, so the readable IDs.
     isTableNeeded: () => boolean;
+    // Whether the transform instruments the module with this ID, so the module may keep some.
+    isInstrumented: (moduleId: string) => boolean;
+    // Where to collect them.
+    readableIds: Map<string, string>;
 };
 
 export type ReadableIdStore = {
@@ -56,21 +70,25 @@ const getLoaderBuildInfo = (buildContext: UnpluginBuildContext): ModuleData | un
  * that come from a cache:
  *
  * - webpack and Rspack keep them in the module's `buildInfo`, which their persistent caches store.
- *   Every compilation, including child compilations such as workers, reports its modules once
- *   they're built.
- * - Rollup and Vite keep them in the module's `meta`, which Rollup's `cache` stores.
+ *   Every compilation reports its modules once they're built, including child compilations, such
+ *   as those of html-webpack-plugin or worker-loader.
+ * - Rollup and Vite keep them in the module's `meta`, which Rollup's `cache` stores. They're
+ *   collected when the bundle is generated: a `buildEnd` hook for these bundlers would replace the
+ *   plugin's own.
  * - esbuild has no persistent cache, and its transforms have no module to keep them with, so they
  *   go straight to memory.
  *
  * Modules keep them even in builds that don't need the symbol table, because a later build can
- * reuse their cache. Only builds that need it collect them.
+ * reuse their cache. Only builds that need it collect them, and only from the modules that the
+ * transform instruments: on Rspack, reading the `buildInfo` of a module from the persistent cache
+ * costs about 35 µs.
  */
 export const createReadableIdStore = ({
     bundlerName,
     isTableNeeded,
+    isInstrumented,
+    readableIds: collectedReadableIds,
 }: ReadableIdStoreArgs): ReadableIdStore => {
-    const readableIdsByFunctionId = new Map<string, string>();
-
     // Add the readable IDs that a module kept. Cached data comes from outside, so check its shape.
     const addReadableIds = (readableIds: unknown) => {
         if (typeof readableIds !== 'object' || readableIds === null) {
@@ -79,51 +97,59 @@ export const createReadableIdStore = ({
 
         for (const [functionId, readableId] of Object.entries(readableIds)) {
             if (typeof readableId === 'string') {
-                readableIdsByFunctionId.set(functionId, readableId);
+                collectedReadableIds.set(functionId, readableId);
             }
         }
     };
 
+    // Runs for each output, which collects the same modules again, and for each Vite environment,
+    // which has its own.
     const collectGraphModules = (moduleGraph: ModuleGraph) => {
         if (!isTableNeeded()) {
             return;
         }
 
         for (const moduleId of moduleGraph.getModuleIds()) {
-            const moduleInfo = moduleGraph.getModuleInfo(moduleId);
-            addReadableIds(moduleInfo?.meta[READABLE_FUNCTION_IDS_KEY]);
+            if (isInstrumented(moduleId)) {
+                const moduleInfo = moduleGraph.getModuleInfo(moduleId);
+                addReadableIds(moduleInfo?.meta[READABLE_FUNCTION_IDS_KEY]);
+            }
         }
     };
 
-    const collectCompilationModules = (modules: Iterable<{ buildInfo?: ModuleData }>) => {
-        if (!isTableNeeded()) {
-            return;
-        }
-
+    const collectCompilationModules = (modules: Iterable<CompilationModule>) => {
         for (const module of modules) {
-            addReadableIds(module.buildInfo?.[READABLE_FUNCTION_IDS_KEY]);
+            if (module.resource !== undefined && isInstrumented(module.resource)) {
+                addReadableIds(module.buildInfo?.[READABLE_FUNCTION_IDS_KEY]);
+            }
         }
     };
 
     return {
         hooks: {
+            // Both bundlers set `watchMode` before the first compilation, so builds that don't
+            // need the table don't tap `finishModules`, which costs Rspack a pass over the modules.
             webpack(compiler) {
                 compiler.hooks.compilation.tap(PLUGIN_NAME, (compilation) => {
-                    compilation.hooks.finishModules.tap(PLUGIN_NAME, collectCompilationModules);
+                    if (isTableNeeded()) {
+                        compilation.hooks.finishModules.tap(PLUGIN_NAME, collectCompilationModules);
+                    }
                 });
             },
             rspack(compiler) {
                 compiler.hooks.compilation.tap(PLUGIN_NAME, (compilation) => {
-                    compilation.hooks.finishModules.tap(PLUGIN_NAME, collectCompilationModules);
+                    if (isTableNeeded()) {
+                        compilation.hooks.finishModules.tap(PLUGIN_NAME, collectCompilationModules);
+                    }
                 });
             },
             rollup: {
-                buildEnd() {
+                generateBundle() {
                     collectGraphModules(this);
                 },
             },
             vite: {
-                buildEnd() {
+                generateBundle() {
                     collectGraphModules(this);
                 },
             },
@@ -141,6 +167,6 @@ export const createReadableIdStore = ({
             }
             return undefined;
         },
-        getReadableIds: () => readableIdsByFunctionId,
+        getReadableIds: () => collectedReadableIds,
     };
 };

@@ -45,7 +45,7 @@ export const getLiveDebuggerPlugin = (
     let totalFunctions = 0;
     let totalFilesWithFunctions = 0;
     let repositoryRoot: string | undefined;
-    const symbolTable = getSymbolTablePlugin(pluginOptions, context, log);
+    const symbolTable = getSymbolTablePlugin(pluginOptions, context, log, shouldInstrumentFile);
 
     // Looked up on the first transform, once the bundler has set the build root.
     const getFunctionIdRoot = () => {

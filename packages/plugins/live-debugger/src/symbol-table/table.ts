@@ -2,6 +2,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
+import { FUNCTION_ID_SEPARATOR } from '../constants';
 import { isOutsideRoot } from '../paths';
 import { parseFunctionId } from '../transform/functionId';
 
@@ -22,6 +23,17 @@ export type SymbolTableResult = {
     unnamedFunctionIds: Set<string>;
     // Readable IDs that couldn't be parsed.
     invalidReadableIds: Set<string>;
+};
+
+// The readable ID that a function ID is the hash of. A cache can also return modules that a version
+// of the plugin from before the hashes instrumented, whose function IDs are still readable IDs. A
+// hash never contains the separator.
+const getReadableId = (functionId: string, readableIds: ReadonlyMap<string, string>) => {
+    const readableId = readableIds.get(functionId);
+    if (readableId === undefined && functionId.includes(FUNCTION_ID_SEPARATOR)) {
+        return functionId;
+    }
+    return readableId;
 };
 
 const formatPosition = (position: SourcePosition | undefined) =>
@@ -108,7 +120,7 @@ export const buildSymbolTable = (
         };
 
         for (const chunkFunction of chunk.functions) {
-            const readableId = readableIds.get(chunkFunction.functionId);
+            const readableId = getReadableId(chunkFunction.functionId, readableIds);
             if (readableId === undefined) {
                 unnamedFunctionIds.add(chunkFunction.functionId);
                 keys.push(undefined);

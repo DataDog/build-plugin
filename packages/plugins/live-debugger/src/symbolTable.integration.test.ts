@@ -4,17 +4,20 @@
 
 import { datadogRollupPlugin } from '@datadog/rollup-plugin';
 import { datadogRspackPlugin } from '@datadog/rspack-plugin';
+import { datadogVitePlugin } from '@datadog/vite-plugin';
 import { datadogWebpackPlugin } from '@datadog/webpack-plugin';
 import { mkdir, outputFile, readFile, readFileSync, rm } from '@dd/core/helpers/fs';
-import type { BundlerName, Options } from '@dd/core/types';
+import type { BuildReport, BundlerName, Options } from '@dd/core/types';
 import { getOutDir, getTempWorkingDir } from '@dd/tests/_jest/helpers/env';
 import { defaultPluginOptions } from '@dd/tests/_jest/helpers/mocks';
 import { BUNDLERS, getBundlerConfig } from '@dd/tests/_jest/helpers/runBundlers';
 import {
     buildWithRspack,
+    buildWithVite,
     buildWithWebpack,
     configRollup,
     configRspack,
+    configVite,
     configWebpack,
 } from '@dd/tools/bundlers';
 import { execFileSync } from 'child_process';
@@ -102,6 +105,19 @@ export const triple = (value) =>
     'app/src/component.js': `export function render(label) {
     return '<p>' + label + '</p>';
 }
+`,
+    // Only the Vite worker build imports these.
+    'app/src/worker-page.js': `export function startWorker() {
+    return new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+}
+
+startWorker();
+`,
+    'app/src/worker.js': `export function onMessage(event) {
+    return event.data * 2;
+}
+
+self.onmessage = onMessage;
 `,
     'packages/lib/package.json': JSON.stringify({
         name: '@fixture/lib',
@@ -393,6 +409,7 @@ describe('Live Debugger symbol table', () => {
     const tables: Partial<Record<BundlerName, SymbolTablePayload>> = {};
     const outputFunctionIds: Partial<Record<BundlerName, string[]>> = {};
     const outputContents: Partial<Record<BundlerName, string[]>> = {};
+    const buildLogs: Partial<Record<BundlerName, BuildReport['logs']>> = {};
     let workingDir: string;
     let appDir: string;
 
@@ -413,7 +430,14 @@ describe('Live Debugger symbol table', () => {
 
             // eslint-disable-next-line no-await-in-loop
             tables[bundlerName] = await buildWithSymbolTable(dumpPath, async () => {
-                const config = getBundlerConfig(bundlerName, buildRoot, PLUGIN_OVERRIDES, {
+                const pluginOverrides: Partial<Options> = {
+                    ...PLUGIN_OVERRIDES,
+                    customPlugins: ({ context }) => {
+                        buildLogs[bundlerName] = context.build.logs;
+                        return [];
+                    },
+                };
+                const config = getBundlerConfig(bundlerName, buildRoot, pluginOverrides, {
                     entry,
                     plugins,
                 });
@@ -442,6 +466,17 @@ describe('Live Debugger symbol table', () => {
                 (tableFunction) =>
                     tableFunction.sourceFile === sourceFile && tableFunction.name === name,
             );
+
+        test('Should report how many functions it instrumented.', () => {
+            const logs = buildLogs[bundlerName] ?? [];
+            const messages = logs.map((log) => log.message);
+
+            expect(messages).toContainEqual(
+                expect.stringMatching(
+                    /^Live Debugger: [1-9]\d*\/\d+ functions instrumented across/,
+                ),
+            );
+        });
 
         test('Should list exactly the function IDs present in the output.', () => {
             const functionIds = getFunctions().map((tableFunction) => tableFunction.functionId);
@@ -620,6 +655,57 @@ describe('Live Debugger symbol table', () => {
             // and so their debug IDs, even when their code is the same.
             const coldFunctions = flattenScopes(coldTable?.scopes);
             expect(warmFunctions).toEqual(coldFunctions);
+        });
+    });
+    // Vite builds each worker with its own plugin instance, and adds the worker's code to the output
+    // of the build that imports it.
+    describe('vite | worker', () => {
+        if (!BUNDLERS.some(({ name }) => name === 'vite')) {
+            test.skip('vite is not part of this run.', () => {});
+            return;
+        }
+
+        let workerTable: SymbolTablePayload | undefined;
+
+        beforeAll(async () => {
+            const outDir = getOutDir(appDir, 'vite-worker');
+            const dumpPath = path.resolve(workingDir, 'symbol-table.vite-worker.json');
+            const getPlugin = () =>
+                datadogVitePlugin({ ...defaultPluginOptions, ...PLUGIN_OVERRIDES });
+
+            workerTable = await buildWithSymbolTable(dumpPath, async () => {
+                const pagePlugin = getPlugin();
+                const config = configVite({
+                    workingDir: appDir,
+                    outDir,
+                    entry: { main: './src/worker-page.js' },
+                    plugins: [pagePlugin],
+                });
+                const { errors } = await buildWithVite({
+                    ...config,
+                    worker: { format: 'es', plugins: () => [getPlugin()] },
+                });
+                return errors;
+            });
+        }, 200000);
+
+        test('Should name the functions of the worker.', () => {
+            const functions = flattenScopes(workerTable?.scopes);
+            const workerFunctionId = hashFunctionId('app/src/worker.js;onMessage');
+
+            expect(functions).toContainEqual(
+                expect.objectContaining({
+                    functionId: workerFunctionId,
+                    sourceFile: 'app/src/worker.js',
+                    name: 'onMessage',
+                }),
+            );
+            expect(functions).toContainEqual(
+                expect.objectContaining({
+                    sourceFile: 'app/src/worker-page.js',
+                    name: 'startWorker',
+                }),
+            );
         });
     });
     // Minifiers rewrite the injected code and don't map every token, like web-ui's production builds.
