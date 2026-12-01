@@ -359,8 +359,6 @@ If a chunk no longer fits, raise the limit, or instrument less of your code with
 
 The instrumented code calls four global functions at runtime: `$dd_probes`, `$dd_entry`, `$dd_return`, and `$dd_throw`, or `$dd_catch` instead of `$dd_throw` when [`exceptionReplay`](#livedebuggerexceptionreplay) is enabled. These are provided by the **Datadog Browser Debugger SDK** (`@datadog/browser-debugger`).
 
-This version of the plugin needs a matching version of the Browser Debugger SDK, because the arguments of the exit hooks changed. With an older SDK, the snapshots that logpoints take when a function returns or throws show wrong or missing values, but Exception Replay still works, and your application runs normally.
-
 ### Safe fallback when the SDK is absent
 
 Every instrumented function only calls `$dd_probes` when it is defined:
