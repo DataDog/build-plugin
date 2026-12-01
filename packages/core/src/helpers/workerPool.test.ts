@@ -110,6 +110,41 @@ describe('TransformWorkerPool', () => {
         }
     });
 
+    it('recovers the slot and drains queued tasks when postMessage throws on non-cloneable input', async () => {
+        const pool = new TransformWorkerPool<
+            { prefix: string },
+            { value: unknown; fail?: boolean },
+            string
+        >({
+            workerScriptPath: workerPath,
+            issuerPath: __filename,
+            initData: { prefix: 'ok:' },
+            size: 1,
+            idleTimeoutMs: 50,
+        });
+
+        try {
+            // Immediate non-cloneable payload (a function) rejects without wedging the size-1 pool.
+            await expect(pool.run({ value: () => 'not-cloneable' })).rejects.toThrow();
+            await expect(pool.run({ value: 1 })).resolves.toBe('ok:1');
+
+            // Queued non-cloneable payload behind an active task also recovers and drains subsequent tasks.
+            const first = pool.run({ value: 2 });
+            const bad = pool.run({ value: () => 'queued-not-cloneable' });
+            const third = pool.run({ value: 3 });
+
+            await expect(first).resolves.toBe('ok:2');
+            await expect(bad).rejects.toThrow();
+            await expect(third).resolves.toBe('ok:3');
+
+            // Idle auto-termination still fires after recovery.
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            expect(pool.activeWorkerCount).toBe(0);
+        } finally {
+            await pool.terminateAll();
+        }
+    });
+
     it('auto-terminates idle workers and lazily respawns on next task', async () => {
         const pool = new TransformWorkerPool<{ prefix: string }, { value: number }, string>({
             workerScriptPath: workerPath,

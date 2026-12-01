@@ -386,7 +386,16 @@ export class TransformWorkerPool<TInit, TTask, TResult> {
             taskId: pending.taskId,
             payload: pending.payload,
         };
-        slot.worker.postMessage(msg);
+        try {
+            slot.worker.postMessage(msg);
+        } catch (error) {
+            slot.inFlight.delete(pending.taskId);
+            if (slot.inFlight.size === 0) {
+                this.markSlotIdle(slot);
+            }
+            const err = error instanceof Error ? error : new Error(String(error));
+            pending.reject(err);
+        }
     }
 
     private markSlotIdle(slot: WorkerSlot<TTask, TResult>): void {
