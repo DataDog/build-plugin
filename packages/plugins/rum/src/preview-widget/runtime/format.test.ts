@@ -10,6 +10,7 @@ import {
     getSeverity,
     getViewBaseline,
     parseBaseline,
+    shortSelector,
     toLiveView,
 } from './format';
 
@@ -78,5 +79,10 @@ describe('Preview widget format', () => {
         expect(getSessionsUrl('datadoghq.eu', getPreviewQuery('abc123'))).toBe(
             'https://app.datadoghq.eu/rum/sessions?query=env%3Apreview%20version%3Aabc123',
         );
+    });
+
+    test('Should keep the end of a long selector', () => {
+        expect(shortSelector('#app>DIV.a>DIV.b>P.c')).toBe('…>DIV.b>P.c');
+        expect(shortSelector('button.pay')).toBe('button.pay');
     });
 });

@@ -20,7 +20,7 @@ import { renderLauncher, renderPanel } from './view';
 export const HOST_ID = 'dd-rum-preview-widget';
 const STORAGE_KEY = 'dd-rum-preview-widget:v1';
 const SDK_POLL_MS = 200;
-const DEFAULT_SDK_TIMEOUT_MS = 10000;
+const DEFAULT_SDK_TIMEOUT_MS = 15000;
 
 type RumGlobal = {
     addPlugin?: (plugin: {
@@ -33,6 +33,8 @@ type RumGlobal = {
     }) => void;
     getInternalContext?: () => { session_id?: string } | undefined;
     getSessionReplayLink?: () => string | undefined;
+    // Present on the async loader stub until the SDK replaces it.
+    onReady?: (callback: () => void) => void;
 };
 
 type Persisted = { x?: number; y?: number; open?: boolean; tab?: Tab; snap?: boolean };
@@ -137,7 +139,8 @@ class PreviewWidget {
     }
 
     mount() {
-        document.documentElement.appendChild(this.host);
+        // Inside body, so the host's design tokens and font reach the shadow root.
+        document.body.appendChild(this.host);
         this.bindEvents();
         this.render();
         this.connectSdk();
@@ -176,15 +179,27 @@ class PreviewWidget {
         this.state.sdkUnsupported = undefined;
         const startedAt = Date.now();
         const timeout = this.config.sdkTimeoutMs ?? DEFAULT_SDK_TIMEOUT_MS;
+        const getRum = () => (window as unknown as { DD_RUM?: RumGlobal }).DD_RUM;
+        let waitingOnStub = false;
         const poll = () => {
-            const rum = (window as unknown as { DD_RUM?: RumGlobal }).DD_RUM;
+            const rum = getRum();
             if (rum?.addPlugin) {
                 this.attachToSdk(rum);
                 return;
             }
+            if (rum?.onReady && !waitingOnStub) {
+                waitingOnStub = true;
+                rum.onReady(() => {
+                    const ready = getRum();
+                    if (ready?.addPlugin && this.state.sdk !== 'ready') {
+                        clearTimeout(this.sdkTimer);
+                        this.attachToSdk(ready);
+                    }
+                });
+            }
             if (Date.now() - startedAt >= timeout) {
                 this.state.sdk = 'missing';
-                if (rum) {
+                if (rum && !rum.onReady) {
                     this.state.sdkUnsupported =
                         'This RUM SDK version can’t share view data with plugins. It needs addPlugin() and the event in registerEventCollectedHook.';
                 }

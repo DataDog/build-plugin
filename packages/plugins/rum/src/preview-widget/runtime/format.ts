@@ -167,3 +167,9 @@ export const getFileName = (url?: string): string | undefined => {
 
 export const escapeHtml = (value: string): string =>
     value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+
+// Keeps the last two steps of a long CSS selector path.
+export const shortSelector = (selector: string): string => {
+    const parts = selector.split('>');
+    return parts.length > 2 ? `…>${parts.slice(-2).join('>')}` : selector;
+};

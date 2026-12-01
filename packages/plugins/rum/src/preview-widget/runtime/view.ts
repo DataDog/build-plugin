@@ -15,6 +15,7 @@ import {
     getSessionsUrl,
     getSeverity,
     getViewBaseline,
+    shortSelector,
     shortSha,
 } from './format';
 import { alertIcon, externalIcon, gripIcon, minusIcon, rumIcon, spinnerIcon } from './icons';
@@ -123,19 +124,22 @@ const METRICS: Array<[Metric, string, keyof LiveView]> = [
     ['cls', 'CLS', 'cls'],
 ];
 
+const target = (selector: string) =>
+    `<code title="${esc(selector)}">${esc(shortSelector(selector))}</code>`;
+
 const attribution = (view: LiveView) => {
     const lines: string[] = [];
     if (view.lcpTarget) {
         const file = getFileName(view.lcpResource);
-        lines.push(`LCP element ${code(view.lcpTarget)}${file ? ` · ${esc(file)}` : ''}`);
+        lines.push(`LCP element ${target(view.lcpTarget)}${file ? ` · ${esc(file)}` : ''}`);
     }
     if (view.inpTarget) {
         lines.push(
-            `INP target ${code(view.inpTarget)}${view.inpMs !== undefined ? ` · ${formatMetric('inp', view.inpMs)}` : ''}`,
+            `INP target ${target(view.inpTarget)}${view.inpMs !== undefined ? ` · ${formatMetric('inp', view.inpMs)}` : ''}`,
         );
     }
     if (view.clsTarget) {
-        lines.push(`Layout shift ${code(view.clsTarget)}`);
+        lines.push(`Layout shift ${target(view.clsTarget)}`);
     }
     return lines.length ? `<div class="sub attr">${lines.join('<br>')}</div>` : '';
 };
