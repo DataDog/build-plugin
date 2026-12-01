@@ -9,6 +9,7 @@ import path from 'path';
 import type { RumInitConfiguration, RumPublicApi } from './browserSdkTypes';
 import { CONFIG_KEY, PLUGIN_NAME } from './constants';
 import { getSourceCodeContextSnippet } from './getSourceCodeContextSnippet';
+import { getPreviewWidgetInjection, WIDGET_FILE } from './preview-widget';
 import { getPrivacyPlugin } from './privacy';
 import { getInjectionValue } from './sdk';
 import type { RumOptions, RumOptionsWithSdk } from './types';
@@ -63,6 +64,20 @@ export const getPlugins: GetPlugins = ({ options, context }) => {
             type: 'code',
             position: InjectPosition.MIDDLE,
             value: getInjectionValue(validatedOptions as RumOptionsWithSdk, context),
+        });
+    }
+
+    if (validatedOptions.previewWidget) {
+        // Injected after the SDK init; the widget loads as a lazy chunk.
+        context.inject({
+            type: 'code',
+            position: InjectPosition.MIDDLE,
+            value: getPreviewWidgetInjection(
+                validatedOptions.previewWidget,
+                context,
+                log,
+                path.join(__dirname, `./${WIDGET_FILE}`),
+            ),
         });
     }
 

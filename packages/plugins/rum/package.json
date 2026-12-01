@@ -26,6 +26,21 @@
                     "esm"
                 ],
                 "entry": "./src/built/privacy-helpers.ts"
+            },
+            "rum-preview-widget": {
+                "format": [
+                    "esm"
+                ],
+                "entry": "./src/built/rum-preview-widget.ts",
+                "external": [
+                    "./rum-preview-axe.mjs"
+                ]
+            },
+            "rum-preview-axe": {
+                "format": [
+                    "esm"
+                ],
+                "entry": "./src/built/rum-preview-axe.ts"
             }
         }
     },
@@ -34,7 +49,7 @@
         "./*": "./src/*.ts"
     },
     "scripts": {
-        "typecheck": "tsc --noEmit"
+        "typecheck": "tsc --noEmit && tsc --noEmit -p src/preview-widget/runtime"
     },
     "dependencies": {
         "@datadog/js-instrumentation-wasm": "1.1.0",
@@ -44,6 +59,7 @@
     "devDependencies": {
         "@datadog/browser-rum": "6.26.0",
         "@datadog/browser-rum-core": "6.26.0",
+        "axe-core": "4.10.3",
         "typescript": "5.4.3"
     }
 }

@@ -2,11 +2,15 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
-import { defaultPluginOptions } from '@dd/tests/_jest/helpers/mocks';
+import { defaultPluginOptions, mockLogger } from '@dd/tests/_jest/helpers/mocks';
 import { createFilter } from '@rollup/pluginutils';
 
 import type { SourceCodeContextOptions } from './types';
-import { validatePrivacyOptions, validateSourceCodeContextOptions } from './validate';
+import {
+    validateOptions,
+    validatePrivacyOptions,
+    validateSourceCodeContextOptions,
+} from './validate';
 
 describe('Test privacy plugin option exclude regex', () => {
     let filter: (path: string) => boolean;
@@ -173,5 +177,48 @@ describe('sourceCodeContext validation', () => {
         const result = validateSourceCodeContextOptions(pluginOptions);
         expect(result.errors).toHaveLength(0);
         expect(result.config).toEqual({ service: 'checkout', version: '4.5.6' });
+    });
+});
+
+describe('previewWidget validation', () => {
+    test('Should fill in the defaults', () => {
+        const config = validateOptions(
+            { ...defaultPluginOptions, rum: { previewWidget: { version: 'abc1234' } } },
+            mockLogger,
+        );
+        expect(config.previewWidget).toEqual({
+            enable: true,
+            version: 'abc1234',
+            site: defaultPluginOptions.auth.site,
+            minSessions: 100,
+        });
+    });
+
+    test('Should tag and keep every preview session when the plugin initializes RUM', () => {
+        const config = validateOptions(
+            {
+                ...defaultPluginOptions,
+                rum: {
+                    sdk: { applicationId: 'app-id', clientToken: 'token', sessionSampleRate: 10 },
+                    previewWidget: { version: 'abc1234' },
+                },
+            },
+            mockLogger,
+        );
+        expect(config.sdk).toEqual(
+            expect.objectContaining({ env: 'preview', version: 'abc1234', sessionSampleRate: 100 }),
+        );
+    });
+
+    test('Should leave the SDK untouched without the preview widget', () => {
+        const config = validateOptions(
+            {
+                ...defaultPluginOptions,
+                rum: { sdk: { applicationId: 'app-id', clientToken: 'token', env: 'prod' } },
+            },
+            mockLogger,
+        );
+        expect(config.previewWidget).toBeUndefined();
+        expect(config.sdk?.env).toBe('prod');
     });
 });

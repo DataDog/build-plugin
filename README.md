@@ -185,6 +185,13 @@ Follow the specific documentation for each bundler:
                   service?: string;
                   version?: string;
               };
+        previewWidget?: {
+            enable?: boolean;
+            baseline?: string;
+            version?: string;
+            site?: string;
+            minSessions?: number;
+        };
     };
 }
 ```
@@ -516,6 +523,13 @@ datadogWebpackPlugin({
                   service?: string,
                   version?: string,
               },
+        previewWidget?: {
+            enable?: boolean,
+            baseline?: string,
+            version?: string,
+            site?: string,
+            minSessions?: number,
+        },
     }
 });
 ```

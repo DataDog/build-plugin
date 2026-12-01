@@ -1,0 +1,10 @@
+{
+    "extends": "../../../../../../tsconfig.json",
+    "compilerOptions": {
+        "lib": ["es2022", "dom", "dom.iterable"],
+        "types": []
+    },
+    "files": [],
+    "include": ["./*.ts", "../../built/rum-preview-*.ts"],
+    "exclude": ["./*.test.ts"]
+}

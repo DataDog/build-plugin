@@ -2206,6 +2206,7 @@ __metadata:
     "@datadog/browser-rum-core": "npm:6.26.0"
     "@datadog/js-instrumentation-wasm": "npm:1.1.0"
     "@dd/core": "workspace:*"
+    axe-core: "npm:4.10.3"
     chalk: "npm:2.3.1"
     typescript: "npm:5.4.3"
   languageName: unknown
@@ -5240,6 +5241,13 @@ __metadata:
   version: 1.10.0
   resolution: "aws4@npm:1.10.0"
   checksum: 10/af84db5a162cd0ffc9e90c67347feb3ab9d6736ea79c06b54e7625f2c4c610d09838f16598f31ccaacb6ab25b1b6fd3d73120f079fce9a39bdfbceb69070c7a4
+  languageName: node
+  linkType: hard
+
+"axe-core@npm:4.10.3":
+  version: 4.10.3
+  resolution: "axe-core@npm:4.10.3"
+  checksum: 10/9ff51ad0fd0fdec5c0247ea74e8ace5990b54c7f01f8fa3e5cd8ba98b0db24d8ebd7bab4a9bd4d75c28c4edcd1eac455b44c8c6c258c6a98f3d2f88bc60af4cc
   languageName: node
   linkType: hard
 

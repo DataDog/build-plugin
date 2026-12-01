@@ -19,6 +19,10 @@ Interact with Real User Monitoring (RUM) directly from your build system.
     -   [rum.sdk.clientToken](#rumsdkclienttoken)
 -   [Source Code Context](#source-code-context)
     -   [rum.sourceCodeContext.debugId](#rumsourcecodecontextdebugid)
+-   [Preview widget](#preview-widget)
+    -   [rum.previewWidget.baseline](#rumpreviewwidgetbaseline)
+    -   [rum.previewWidget.version](#rumpreviewwidgetversion)
+    -   [rum.previewWidget.minSessions](#rumpreviewwidgetminsessions)
 <!-- #toc -->
 
 ## Configuration
@@ -45,6 +49,13 @@ rum?: {
               service?: string;
               version?: string;
           };
+    previewWidget?: {
+        enable?: boolean;
+        baseline?: string;
+        version?: string;
+        site?: string;
+        minSessions?: number;
+    };
 }
 ```
 
@@ -139,3 +150,46 @@ When `rum.sourceCodeContext.version` isn't set, the plugin falls back to the sha
 > default: `false`
 
 Inject a deterministic debug ID into each JavaScript bundle. The RUM SDK uses it to associate stack frames with source maps.
+
+## Preview widget
+
+> Experimental. For preview builds only.
+
+`rum.previewWidget` adds a draggable overlay that shows the current view's LCP, INP and CLS with attribution next to a production p75 baseline, an on-demand accessibility audit (axe-core 4.10.3), and the session's JS errors with links to the preview's sessions in Datadog.
+
+-   The entry gets a small loader that sets `globalThis.__DD_RUM_PREVIEW__ = { env: 'preview', version }` and lazy-loads the widget. The widget and axe-core are separate lazy chunks. Without the option, nothing is added to the bundle.
+-   With `rum.sdk`, the plugin initializes RUM with `env: 'preview'`, `version` and `sessionSampleRate: 100`. Apps that initialize RUM themselves can read `__DD_RUM_PREVIEW__` to tag their sessions the same way.
+-   The widget reads view events from the RUM SDK through `DD_RUM.addPlugin()` and `registerEventCollectedHook`, and adds no performance observers. It needs a browser SDK that passes the event to that hook.
+-   The widget renders in a Shadow DOM, `position: fixed`, outside the page layout.
+
+### rum.previewWidget.baseline
+
+Path to the baseline JSON, relative to the build root. It is inlined in the widget chunk. When it is missing or invalid, the build warns and the widget shows "No baseline".
+
+```json
+{
+    "service": "my-app",
+    "env": "prod",
+    "window": "7d",
+    "generatedAt": "2026-12-01T09:00:00Z",
+    "views": {
+        "/checkout": {
+            "sessions": 12840,
+            "lcp_p75_ms": 2100,
+            "inp_p75_ms": 190,
+            "cls_p75": 0.03,
+            "lighthouse": { "a11y": 94, "failingAudits": ["aria-valid-attr-value"] }
+        }
+    }
+}
+```
+
+### rum.previewWidget.version
+
+> default: the current git `HEAD`, then `metadata.version`
+
+### rum.previewWidget.minSessions
+
+> default: `100`
+
+Views with fewer production sessions in the baseline show "no baseline".

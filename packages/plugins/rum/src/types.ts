@@ -25,11 +25,29 @@ export type SourceCodeContextOptions =
     | DebugIdSourceCodeContextOptions
     | ServiceVersionSourceCodeContextOptions;
 
+export type PreviewWidgetOptions = {
+    enable?: boolean;
+    // Path to the production baseline JSON, relative to the build root.
+    baseline?: string;
+    // Commit sha the preview is tagged with. Defaults to the current git HEAD.
+    version?: string;
+    // Datadog site for explorer links. Defaults to `auth.site`.
+    site?: string;
+    // Views with fewer production sessions in the baseline show "no baseline".
+    minSessions?: number;
+};
+
+export type PreviewWidgetOptionsWithDefaults = Assign<
+    PreviewWidgetOptions,
+    { enable: true; version: string; site: string; minSessions: number }
+>;
+
 export type RumOptions = {
     enable?: boolean;
     sdk?: SDKOptions;
     privacy?: PrivacyOptions;
     sourceCodeContext?: SourceCodeContextOptions;
+    previewWidget?: PreviewWidgetOptions;
 };
 
 export type SDKOptions = Assign<
@@ -70,6 +88,7 @@ export type RumOptionsWithDefaults = {
     sdk?: SDKOptionsWithDefaults;
     privacy?: PrivacyOptionsWithDefaults;
     sourceCodeContext?: SourceCodeContextOptions;
+    previewWidget?: PreviewWidgetOptionsWithDefaults;
 };
 
 export type RumOptionsWithSdk = Assign<RumOptionsWithDefaults, { sdk: SDKOptionsWithDefaults }>;

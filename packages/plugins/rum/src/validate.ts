@@ -4,10 +4,13 @@
 
 import type { Logger, Options, OptionsWithDefaults } from '@dd/core/types';
 import chalk from 'chalk';
+import { execFileSync } from 'child_process';
 
 import { CONFIG_KEY, PLUGIN_NAME } from './constants';
+import { PREVIEW_ENV } from './preview-widget';
 import type { PrivacyOptionsWithDefaults } from './privacy/types';
 import type {
+    PreviewWidgetOptionsWithDefaults,
     RumOptions,
     RumOptionsWithDefaults,
     SDKOptionsWithDefaults,
@@ -24,10 +27,12 @@ export const validateOptions = (
     const sdkResults = validateSDKOptions(options);
     const privacyResults = validatePrivacyOptions(options);
     const sourceCodeContextResults = validateSourceCodeContextOptions(options);
+    const previewWidgetResults = validatePreviewWidgetOptions(options);
 
     errors.push(...sdkResults.errors);
     errors.push(...privacyResults.errors);
     errors.push(...sourceCodeContextResults.errors);
+    errors.push(...previewWidgetResults.errors);
 
     // Throw if there are any errors.
     if (errors.length) {
@@ -41,11 +46,25 @@ export const validateOptions = (
         sdk: undefined,
         privacy: undefined,
         sourceCodeContext: undefined,
+        previewWidget: undefined,
     };
 
     // Fill in the defaults.
     if (sdkResults.config) {
         toReturn.sdk = sdkResults.config;
+    }
+
+    if (previewWidgetResults.config) {
+        toReturn.previewWidget = previewWidgetResults.config;
+        // Every preview session is kept and tagged so the widget can link to it.
+        if (toReturn.sdk) {
+            toReturn.sdk = {
+                ...toReturn.sdk,
+                env: PREVIEW_ENV,
+                version: previewWidgetResults.config.version,
+                sessionSampleRate: 100,
+            };
+        }
     }
 
     if (privacyResults.config) {
@@ -196,6 +215,55 @@ export const validateSourceCodeContextOptions = (
             ...cfg,
             service,
             version: cfg.version || options.metadata?.version,
+        };
+    }
+    return toReturn;
+};
+
+const getGitSha = (): string | undefined => {
+    try {
+        return execFileSync('git', ['rev-parse', 'HEAD'], {
+            encoding: 'utf-8',
+            stdio: ['ignore', 'pipe', 'ignore'],
+        }).trim();
+    } catch {
+        return undefined;
+    }
+};
+
+export const validatePreviewWidgetOptions = (
+    options: OptionsWithDefaults,
+): ToReturn<PreviewWidgetOptionsWithDefaults> => {
+    const red = chalk.bold.red;
+    const validatedOptions: RumOptions = options[CONFIG_KEY] || {};
+    const toReturn: ToReturn<PreviewWidgetOptionsWithDefaults> = {
+        errors: [],
+    };
+    const cfg = validatedOptions.previewWidget;
+
+    if (!cfg || cfg.enable === false) {
+        return toReturn;
+    }
+
+    if (cfg.baseline !== undefined && typeof cfg.baseline !== 'string') {
+        toReturn.errors.push(`${red('"rum.previewWidget.baseline"')} must be a file path.`);
+    }
+    if (
+        cfg.minSessions !== undefined &&
+        (typeof cfg.minSessions !== 'number' || cfg.minSessions < 0)
+    ) {
+        toReturn.errors.push(
+            `${red('"rum.previewWidget.minSessions"')} must be a positive number.`,
+        );
+    }
+
+    if (toReturn.errors.length === 0) {
+        toReturn.config = {
+            ...cfg,
+            enable: true,
+            version: cfg.version || getGitSha() || options.metadata?.version || 'unknown',
+            site: cfg.site || options.auth.site || 'datadoghq.com',
+            minSessions: cfg.minSessions ?? 100,
         };
     }
     return toReturn;

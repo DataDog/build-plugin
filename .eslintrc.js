@@ -353,6 +353,16 @@ module.exports = {
     },
     overrides: [
         {
+            // Browser code shipped as built files.
+            files: [
+                'packages/plugins/rum/src/preview-widget/runtime/**/*.ts',
+                'packages/plugins/rum/src/built/rum-preview-*.ts',
+            ],
+            env: {
+                browser: true,
+            },
+        },
+        {
             files: ['packages/tests/src/_jest/**/*.*', '**/*.test.ts'],
             plugins: ['jest'],
             extends: ['plugin:jest/recommended'],

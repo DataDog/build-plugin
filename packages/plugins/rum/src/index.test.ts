@@ -78,4 +78,14 @@ describe('RUM Plugin', () => {
         expect(code).toContain('"service":"checkout"');
         expect(code).toContain('"version":"1.2.3"');
     });
+
+    test('Should inject nothing for a disabled preview widget', () => {
+        expect(run({ previewWidget: { enable: false } })).toHaveLength(0);
+    });
+
+    test('Should inject the preview widget loader', () => {
+        const values = run({ previewWidget: { version: 'abc1234' } });
+        expect(values).toHaveLength(1);
+        expect(values[0]).toEqual(expect.any(Function));
+    });
 });
