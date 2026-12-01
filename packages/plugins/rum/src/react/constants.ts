@@ -27,3 +27,5 @@ export const BUILD_ID_LENGTH = 16;
 
 // Stamp flags, read by the SDK.
 export const STAMP_FLAG_PAGE = 1;
+// The component comes from another package than the app's, such as a design system.
+export const STAMP_FLAG_LIBRARY = 2;

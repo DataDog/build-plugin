@@ -24,6 +24,7 @@ export const getReactPlugin = (options: ReactOptionsWithDefaults, context: Globa
     const log = context.getLogger(PLUGIN_NAME);
     const builder = new CatalogueBuilder();
     let repositoryRoot: string | undefined;
+    const getPackageName = createPackageNameResolver();
     // Built lazily once every module is transformed: the chunk banners and the upload share it.
     let catalogue: Catalogue | undefined;
 
@@ -46,12 +47,15 @@ export const getReactPlugin = (options: ReactOptionsWithDefaults, context: Globa
             handler(code, id) {
                 repositoryRoot ??= getRepositoryRoot(context.buildRoot) ?? context.buildRoot;
                 try {
+                    const appPackage = getPackageName(path.join(context.buildRoot, 'index.js'));
+                    const modulePackage = getPackageName(stripQuery(id));
                     const result = transformModule({
                         code,
                         modulePath: getFunctionIdPath(id, repositoryRoot),
                         absolutePath: stripQuery(id),
                         namespace: options.namespace,
                         asyncContext: options.asyncContext,
+                        library: modulePackage !== appPackage ? modulePackage : undefined,
                         toOriginalPosition: getPositionMapper(this),
                     });
                     catalogue = undefined;
@@ -124,4 +128,27 @@ function getPositionMapper(ctx: {
     } catch {
         return undefined;
     }
+}
+
+// The `name` of the nearest package.json above a file, cached per directory.
+function createPackageNameResolver() {
+    const byDirectory = new Map<string, string | undefined>();
+    const resolve = (directory: string): string | undefined => {
+        if (byDirectory.has(directory)) {
+            return byDirectory.get(directory);
+        }
+        let name: string | undefined;
+        try {
+            const manifest = JSON.parse(
+                fs.readFileSync(path.join(directory, 'package.json'), 'utf8'),
+            ) as { name?: string };
+            name = manifest.name;
+        } catch {
+            const parent = path.dirname(directory);
+            name = parent === directory ? undefined : resolve(parent);
+        }
+        byDirectory.set(directory, name);
+        return name;
+    };
+    return (filePath: string) => resolve(path.dirname(filePath));
 }

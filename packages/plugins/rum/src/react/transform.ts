@@ -6,7 +6,12 @@ import type MagicStringType from 'magic-string';
 import type { SourceMap } from 'magic-string';
 import path from 'path';
 
-import { REACT_RUNTIME_GLOBAL, REACT_RUNTIME_VERSION, RUNTIME_ALIAS } from './constants';
+import {
+    REACT_RUNTIME_GLOBAL,
+    REACT_RUNTIME_VERSION,
+    RUNTIME_ALIAS,
+    STAMP_FLAG_LIBRARY,
+} from './constants';
 import { computeSymbolId, getSymbolKey } from './ids';
 import { Instrumenter } from './instrument';
 import type {
@@ -54,6 +59,8 @@ export type TransformInput = {
     instrument?: boolean;
     // Async functions outside components inherit their caller's context (opt-in).
     asyncContext?: boolean;
+    // Package name when the module belongs to another package than the app's.
+    library?: string;
 };
 
 export type TransformOutput = {
@@ -606,7 +613,7 @@ class Detector {
         node: t.Node,
         facts: { hooks: string[]; renders: string[]; contexts: string[] },
     ) {
-        const id = this.place(candidate, 0);
+        const id = this.place(candidate, this.input.library ? STAMP_FLAG_LIBRARY : 0);
         this.owners.set(node, { kind: candidate.kind === 'class' ? 'class' : 'component', id });
         const component: CatalogueComponent = {
             id,
@@ -619,6 +626,7 @@ class Detector {
             hooks: facts.hooks,
             renders: facts.renders,
             contexts: facts.contexts,
+            ...(this.input.library && { library: this.input.library }),
         };
         this.entries.components.push(component);
     }
@@ -633,6 +641,7 @@ class Detector {
             name: candidate.name,
             file: this.input.modulePath,
             loc: this.getRange(node),
+            ...(this.input.library && { library: this.input.library }),
         };
         this.entries[kind].push(symbol);
     }

@@ -52,6 +52,8 @@ export type CatalogueComponent = {
     hooks: string[];
     renders: string[];
     contexts: string[];
+    // Package name, for components from another package than the app's (a design system).
+    library?: string;
 };
 
 export type CatalogueSymbol = {
@@ -59,6 +61,7 @@ export type CatalogueSymbol = {
     name: string;
     file: string;
     loc: SourceRange | null;
+    library?: string;
 };
 
 export type ModuleEntries = {

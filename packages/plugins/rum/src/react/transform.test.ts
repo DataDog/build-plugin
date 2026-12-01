@@ -267,3 +267,40 @@ describe('React transform: runtime fallback', () => {
         expect(calledMethods).toEqual([]);
     });
 });
+
+describe('React transform: library components', () => {
+    const LIBRARY_CODE = `
+        import { createContext, useContext } from 'react';
+        const ThemeContext = createContext('light');
+        export function useTheme() { return useContext(ThemeContext); }
+        export function Button({ children }) { useTheme(); return <button>{children}</button>; }
+    `;
+
+    test('components, hooks and contexts of another package are flagged with it', () => {
+        const result = transformModule({
+            code: LIBRARY_CODE,
+            modulePath: 'ui/src/Button.jsx',
+            absolutePath: '/repo/ui/src/Button.jsx',
+            namespace: 'test',
+            library: '@acme/ui',
+        })!;
+        expect(result.entries.components.map((entry) => entry.library)).toEqual(['@acme/ui']);
+        expect(result.entries.hooks.map((entry) => entry.library)).toEqual(['@acme/ui']);
+        expect(result.entries.contexts.map((entry) => entry.library)).toEqual(['@acme/ui']);
+        const buttonId = result.entries.components[0].id;
+        expect(result.code).toContain(`.s(Button, ${JSON.stringify(buttonId)}, 2)`);
+    });
+
+    test('app components carry no library flag', () => {
+        const result = transformModule({
+            code: LIBRARY_CODE,
+            modulePath: 'src/Button.jsx',
+            absolutePath: '/repo/src/Button.jsx',
+            namespace: 'test',
+        })!;
+        expect(result.entries.components[0]).not.toHaveProperty('library');
+        expect(result.code).toContain(
+            `.s(Button, ${JSON.stringify(result.entries.components[0].id)});`,
+        );
+    });
+});
