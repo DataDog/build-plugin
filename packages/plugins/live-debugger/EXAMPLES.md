@@ -6,7 +6,7 @@ plugin's [How it works](./README.md#how-it-works) section.
 
 A few conventions used throughout:
 
--   The injected globals (`$dd_probes`, `$dd_entry`, `$dd_return`, `$dd_throw`) are provided by the Browser Debugger SDK at runtime — see [Runtime requirements](./README.md#runtime-requirements).
+-   The injected globals (`$dd_probes`, `$dd_entry`, `$dd_return`, `$dd_throw`, and `$dd_catch` with [Exception Replay](#exception-replay)) are provided by the Browser Debugger SDK at runtime — see [Runtime requirements](./README.md#runtime-requirements).
 -   The per-function locals carry a numeric suffix (`$dd_p0`, `$dd_rv0`); the index increments for each instrumented function in a file.
 -   The captured-arguments object literal (e.g. `{a, b}`) is passed to `$dd_entry`, and is only emitted when the function has parameters. The SDK keeps the arguments and `this` it got at entry, so the exit hooks only get the arguments again when the function may reassign a parameter (see [Reassigned parameters](#reassigned-parameters)). The object is built lazily — inside the `if (probe)` / `probe ? ` guards — so dormant calls allocate nothing.
 -   Indentation below is reformatted for readability; the real output preserves the original source layout.
@@ -29,6 +29,7 @@ A few conventions used throughout:
 -   [Arrow inside a super call argument](#arrow-inside-a-super-call-argument)
 -   [Arrow whose body is a super call](#arrow-whose-body-is-a-super-call)
 -   [Function expressions keep their own this](#function-expressions-keep-their-own-this)
+-   [Exception Replay](#exception-replay)
 -   [Function IDs](#function-ids)
 -   [What is not instrumented](#what-is-not-instrumented)
 <!-- #toc -->
@@ -460,6 +461,52 @@ class Widget extends Base {
         };
         super(items.map(double));
     }
+}
+```
+
+## Exception Replay
+
+With [`exceptionReplay`](./README.md#livedebuggerexceptionreplay), the catch block calls `$dd_catch`
+instead of `$dd_throw`. It runs for every exception that leaves the function, whether or not a
+probe is active, so it gets the function's ID, `this` and the arguments. Its last argument is the
+invocation handle, so the probes active on the call get the exception too. The rest of the
+instrumentation is the same as without Exception Replay.
+
+```js
+// Before
+function add(a, b) {
+    const sum = a + b;
+    return sum;
+}
+
+// After
+function add(a, b) {
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;add');
+    try {
+        let $dd_rv0;
+        if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b});
+        const sum = a + b;
+        return ($dd_rv0 = sum, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {sum}) : $dd_rv0);
+    } catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('src/utils.js;add', $dd_e, this, {a, b}, $dd_p0); throw $dd_e; }
+}
+```
+
+A function without parameters passes `void 0` in place of the arguments:
+
+```js
+// Before
+function getTime() {
+    return Date.now();
+}
+
+// After
+function getTime() {
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;getTime');
+    try {
+        let $dd_rv0;
+        if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this);
+        return ($dd_rv0 = Date.now(), $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0);
+    } catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('src/utils.js;getTime', $dd_e, this, void 0, $dd_p0); throw $dd_e; }
 }
 ```
 
