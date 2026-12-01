@@ -8,8 +8,14 @@ export const PLUGIN_NAME = 'datadog-rum-react-plugin' as const;
 // of every chunk (see runtime.ts).
 export const REACT_RUNTIME_GLOBAL = '$dd_rc';
 export const REACT_BUILD_GLOBAL = '__DD_REACT__';
-// Module-local alias of `$dd_rc.s`, declared once per transformed module.
-export const STAMP_ALIAS = '$dd_s';
+// Module-local alias of `$dd_rc`, declared once per transformed module, with a no-op fallback
+// so instrumented code runs when the runtime is missing (for example in a foreign realm).
+export const RUNTIME_ALIAS = '$dd_m';
+// Variables the prologues declare in instrumented function bodies.
+export const CONTEXT_VAR = '$dd_c';
+export const TOKEN_VAR = '$dd_p';
+export const AWAIT_TEMP_VAR = '$dd_t';
+export const ERROR_VAR = '$dd_e';
 
 export const CATALOGUE_SCHEMA_VERSION = 1;
 export const COMPONENT_ID_LENGTH = 8;

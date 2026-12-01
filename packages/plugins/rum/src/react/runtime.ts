@@ -6,15 +6,37 @@ import { REACT_BUILD_GLOBAL, REACT_RUNTIME_GLOBAL } from './constants';
 
 /**
  * The snippet injected at the top of every chunk. It defines the runtime the transformed code
- * calls (`$dd_rc.s` stamps a component, hook or context with its ID) and registers the build in
- * `__DD_REACT__`, which `@datadog/browser-rum-react` reads. Idempotent: the first chunk to run
- * defines the runtime, later chunks only register their build.
+ * calls, and registers the build in `__DD_REACT__`, which `@datadog/browser-rum-react` reads.
+ * Idempotent: the first chunk to run defines the runtime, later chunks only register their build.
+ *
+ * Runtime contract (`$dd_rc`):
+ * - `s(target, id, flags)` stamps a component, hook or context with its ID and returns it;
+ * - `r(id)` / `i(id, hookId)` push a context (a component render, a function created in a
+ *   component or hook) and return a token; `o(token)` pops back to below it;
+ * - `h()` returns the component rendering now, for hook bodies;
+ * - `u(token, value)` pops before an `await` and returns the awaited value unchanged;
+ * - `x(error, token)` tags an error object with the context at `token` (the innermost wins);
+ * - `current()` / `tag(error)` are read by the SDK when a request or an error starts.
  */
 export const getReactRuntimeSnippet = (buildId: string): string => `
 var g = globalThis;
 if (!g.${REACT_RUNTIME_GLOBAL}) {
+    var contexts = [];
+    var hooks = [];
+    var tags = typeof WeakMap === 'function' ? new WeakMap() : undefined;
+    var push = function (id, hookId) {
+        contexts.push(id);
+        hooks.push(hookId);
+        return contexts.length;
+    };
+    var pop = function (token) {
+        if (token > 0 && contexts.length >= token) {
+            contexts.length = token - 1;
+            hooks.length = token - 1;
+        }
+    };
     g.${REACT_RUNTIME_GLOBAL} = {
-        v: 1,
+        v: 2,
         s: function (target, id, flags) {
             if (target && (typeof target === 'function' || typeof target === 'object')) {
                 try {
@@ -22,6 +44,29 @@ if (!g.${REACT_RUNTIME_GLOBAL}) {
                 } catch (e) {}
             }
             return target;
+        },
+        r: push,
+        i: push,
+        h: function () {
+            return contexts[contexts.length - 1];
+        },
+        o: pop,
+        u: function (token, value) {
+            pop(token);
+            return value;
+        },
+        x: function (error, token) {
+            var id = contexts[token - 1];
+            if (tags && id && error && (typeof error === 'object' || typeof error === 'function') && !tags.has(error)) {
+                tags.set(error, { c: id, hk: hooks[token - 1] });
+            }
+        },
+        current: function () {
+            var id = contexts[contexts.length - 1];
+            return id ? { c: id, hk: hooks[hooks.length - 1] } : undefined;
+        },
+        tag: function (error) {
+            return tags && error && (typeof error === 'object' || typeof error === 'function') ? tags.get(error) : undefined;
         }
     };
 }

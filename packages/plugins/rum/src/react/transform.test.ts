@@ -1,0 +1,154 @@
+// Unless explicitly stated otherwise all files in this repository are licensed under the MIT License.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2019-Present Datadog, Inc.
+
+import { parse } from '@babel/parser';
+import vm from 'vm';
+
+import { getReactRuntimeSnippet } from './runtime';
+import { transformModule } from './transform';
+
+type Context = { c: string; hk?: string } | undefined;
+type Runtime = { current: () => Context; tag: (error: unknown) => Context };
+
+// Transforms `code` and runs it with the injected runtime, returning the sandbox's globals.
+const run = (code: string) => {
+    const result = transformModule({
+        code,
+        modulePath: 'src/App.jsx',
+        absolutePath: '/repo/src/App.jsx',
+        namespace: 'test',
+    });
+    if (!result) {
+        throw new Error('nothing transformed');
+    }
+    // The output must stay valid JavaScript.
+    parse(result.code, { sourceType: 'unambiguous', plugins: ['jsx'] });
+
+    const sandbox: Record<string, unknown> = {};
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(`(() => {${getReactRuntimeSnippet('build')}})()`, sandbox);
+    vm.runInContext(result.code, sandbox);
+    const runtime = sandbox.$dd_rc as Runtime;
+    const idOf = (name: string) =>
+        [...result.entries.components, ...result.entries.hooks].find(
+            (entry) => entry.name === name,
+        )!.id;
+    return { sandbox, runtime, idOf, code: result.code };
+};
+
+const PRELUDE = `
+var effects = [];
+function jsx(type, props) { return { type: type, props: props }; }
+function useEffect(callback) { effects.push(callback); }
+`;
+
+describe('React transform: attribution prologues', () => {
+    test('functions created in a component run in its context, after it rendered', () => {
+        const { sandbox, runtime, idOf } = run(`${PRELUDE}
+            var seen = [];
+            function SettingsPage() {
+                useEffect(() => { seen.push(globalThis.$dd_rc.current()); });
+                return jsx('div', {});
+            }
+            SettingsPage();
+        `);
+        expect(runtime.current()).toBeUndefined();
+        (sandbox.effects as Array<() => void>)[0]();
+        expect(sandbox.seen).toEqual([{ c: idOf('SettingsPage'), hk: undefined }]);
+        expect(runtime.current()).toBeUndefined();
+    });
+
+    test('functions created in a custom hook run in the calling component context', () => {
+        const { sandbox, idOf } = run(`${PRELUDE}
+            var seen = [];
+            function useProfile() {
+                useEffect(() => { seen.push(globalThis.$dd_rc.current()); });
+            }
+            function ProfileForm() {
+                useProfile();
+                return jsx('form', {});
+            }
+            ProfileForm();
+        `);
+        (sandbox.effects as Array<() => void>)[0]();
+        expect(sandbox.seen).toEqual([{ c: idOf('ProfileForm'), hk: idOf('useProfile') }]);
+    });
+
+    test('async functions created in a component get their context back after each await', async () => {
+        const { sandbox, runtime, idOf } = run(`${PRELUDE}
+            var seen = [];
+            function Uploader() {
+                var upload = async () => {
+                    await Promise.resolve();
+                    seen.push(globalThis.$dd_rc.current());
+                    return await Promise.resolve(42);
+                };
+                globalThis.upload = upload;
+                return jsx('button', {});
+            }
+            Uploader();
+        `);
+        const pending = (sandbox.upload as () => Promise<number>)();
+        // Suspended at the first await: nothing left on the stack.
+        expect(runtime.current()).toBeUndefined();
+        await expect(pending).resolves.toBe(42);
+        expect(sandbox.seen).toEqual([{ c: idOf('Uploader'), hk: undefined }]);
+        expect(runtime.current()).toBeUndefined();
+    });
+
+    test('errors thrown in a component or its callbacks are tagged with the innermost context', () => {
+        const { sandbox, runtime, idOf } = run(`${PRELUDE}
+            // Throws only: recognised as a component because the module renders it.
+            function Thrower() {
+                throw new Error('render');
+            }
+            function App() {
+                return jsx(Thrower, {});
+            }
+            function Button() {
+                globalThis.onClick = () => { throw new Error('click'); };
+                return jsx('button', {});
+            }
+            Button();
+        `);
+        let renderError: unknown;
+        try {
+            (sandbox.Thrower as () => void)();
+        } catch (error) {
+            renderError = error;
+        }
+        let clickError: unknown;
+        try {
+            (sandbox.onClick as () => void)();
+        } catch (error) {
+            clickError = error;
+        }
+        expect(runtime.tag(renderError)?.c).toBe(idOf('Thrower'));
+        expect(runtime.tag(clickError)?.c).toBe(idOf('Button'));
+        expect(runtime.current()).toBeUndefined();
+    });
+
+    test.each([
+        ['an expression-bodied arrow', 'var cb = () => ({ a: 1 });'],
+        ['nested arrows', 'var cb = () => (event) => event;'],
+        ['an async arrow ending with await', 'var cb = async () => await Promise.resolve(1);'],
+        [
+            'nested awaits',
+            'var cb = async () => await (await Promise.resolve(Promise.resolve(1)));',
+        ],
+        ['a default parameter value', ''],
+    ])('keeps valid code for %s', (_description, statement) => {
+        const { sandbox } = run(`${PRELUDE}
+            function Component({ onSelect = () => 1 }) {
+                ${statement}
+                return jsx('div', { onSelect: onSelect });
+            }
+            globalThis.rendered = Component({});
+        `);
+        expect((sandbox.rendered as { props: { onSelect: () => number } }).props.onSelect()).toBe(
+            1,
+        );
+    });
+});

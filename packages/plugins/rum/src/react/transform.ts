@@ -6,8 +6,9 @@ import type MagicStringType from 'magic-string';
 import type { SourceMap } from 'magic-string';
 import path from 'path';
 
-import { REACT_RUNTIME_GLOBAL, STAMP_ALIAS } from './constants';
+import { REACT_RUNTIME_GLOBAL, RUNTIME_ALIAS } from './constants';
 import { computeSymbolId, getSymbolKey } from './ids';
+import { Instrumenter } from './instrument';
 import type {
     CatalogueComponent,
     CatalogueSymbol,
@@ -49,6 +50,8 @@ export type TransformInput = {
     absolutePath: string;
     namespace: string;
     toOriginalPosition?: PositionMapper;
+    // Context prologues for attribution. Stamps are always added.
+    instrument?: boolean;
 };
 
 export type TransformOutput = {
@@ -69,6 +72,9 @@ const JSX_CALLEE_RX = /^_?(jsxs?|jsxDEV)(\$\d+)?$/;
 const HOOK_NAME_RX = /^use[A-Z0-9]/;
 const PASCAL_CASE_RX = /^[A-Z][A-Za-z0-9_$]*$/;
 const QUICK_CHECK_RX = /jsx|createElement|\buse[A-Z]|createContext/;
+// Stands in for `$dd_rc` when the runtime snippet didn't run.
+const NOOP_RUNTIME =
+    '{s:function(t){return t},r:function(){return 0},i:function(){return 0},h:function(){},o:function(){},u:function(k,v){return v},x:function(){}}';
 
 /**
  * Find the components, custom hooks and contexts of a module, stamp each with its stable ID, and
@@ -100,11 +106,14 @@ export function transformModule(input: TransformInput): TransformOutput | undefi
         : 0;
     s.appendLeft(
         prologueAt,
-        `${prologueAt ? '\n' : ''}var ${STAMP_ALIAS}=(globalThis.${REACT_RUNTIME_GLOBAL}&&globalThis.${REACT_RUNTIME_GLOBAL}.s)||function(t){return t};\n`,
+        `${prologueAt ? '\n' : ''}var ${RUNTIME_ALIAS}=globalThis.${REACT_RUNTIME_GLOBAL}||${NOOP_RUNTIME};\n`,
     );
+    if (input.instrument !== false) {
+        new Instrumenter(input.code, types, s, detector.owners).instrument(ast.program);
+    }
     for (const site of detector.sites) {
         if (site.kind === 'wrap') {
-            s.appendLeft(site.start, `${STAMP_ALIAS}(`);
+            s.prependLeft(site.start, `${RUNTIME_ALIAS}.s(`);
             s.appendRight(
                 site.end,
                 `, ${JSON.stringify(site.id)}${site.flags ? `, ${site.flags}` : ''})`,
@@ -140,6 +149,8 @@ type Candidate = {
 class Detector {
     readonly sites: Site[] = [];
     readonly entries: ModuleEntries = { components: [], hooks: [], contexts: [] };
+    // Components and hooks by node, for the instrumentation pass.
+    readonly owners = new Map<t.Node, { kind: 'component' | 'class' | 'hook'; id: string }>();
 
     private readonly jsxCallees = new Set<string>(['createElement']);
     private readonly containers: (string | undefined)[] = [];
@@ -587,6 +598,7 @@ class Detector {
         facts: { hooks: string[]; renders: string[]; contexts: string[] },
     ) {
         const id = this.place(candidate, 0);
+        this.owners.set(node, { kind: candidate.kind === 'class' ? 'class' : 'component', id });
         const component: CatalogueComponent = {
             id,
             name: candidate.name,
@@ -604,6 +616,9 @@ class Detector {
 
     private addSymbol(kind: 'hooks' | 'contexts', candidate: Candidate, node: t.Node) {
         const id = this.place(candidate, 0);
+        if (kind === 'hooks') {
+            this.owners.set(node, { kind: 'hook', id });
+        }
         const symbol: CatalogueSymbol = {
             id,
             name: candidate.name,
@@ -633,7 +648,7 @@ class Detector {
             this.sites.push({
                 kind: 'append',
                 at: placement.statement.end!,
-                code: `\n${STAMP_ALIAS}(${placement.reference}, ${stampArgs});`,
+                code: `\n${RUNTIME_ALIAS}.s(${placement.reference}, ${stampArgs});`,
             });
         } else {
             this.sites.push({
@@ -644,7 +659,7 @@ class Detector {
             this.sites.push({
                 kind: 'append',
                 at: placement.statement.end!,
-                code: `\n${STAMP_ALIAS}(${placement.reference}, ${stampArgs});`,
+                code: `\n${RUNTIME_ALIAS}.s(${placement.reference}, ${stampArgs});`,
             });
         }
         return id;
