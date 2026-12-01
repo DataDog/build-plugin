@@ -482,13 +482,13 @@ function add(a, b) {
 
 // After
 function add(a, b) {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;add');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('m1pJX-uI2AIf');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b});
         const sum = a + b;
         return ($dd_rv0 = sum, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {sum}) : $dd_rv0);
-    } catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('src/utils.js;add', $dd_e, this, {a, b}, $dd_p0); throw $dd_e; }
+    } catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('m1pJX-uI2AIf', $dd_e, this, {a, b}, $dd_p0); throw $dd_e; }
 }
 ```
 
@@ -502,12 +502,12 @@ function getTime() {
 
 // After
 function getTime() {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;getTime');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('Z4aqByBI7wd8');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this);
         return ($dd_rv0 = Date.now(), $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0);
-    } catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('src/utils.js;getTime', $dd_e, this, void 0, $dd_p0); throw $dd_e; }
+    } catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('Z4aqByBI7wd8', $dd_e, this, void 0, $dd_p0); throw $dd_e; }
 }
 ```
 
