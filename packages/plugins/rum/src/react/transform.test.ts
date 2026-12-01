@@ -208,3 +208,62 @@ describe('React transform: attribution prologues', () => {
         );
     });
 });
+
+describe('React transform: runtime fallback', () => {
+    // Transforms `code` and runs it with `runtime` as the page's `$dd_rc`, without the snippet.
+    const runWith = (code: string, runtime: Record<string, unknown> | undefined) => {
+        const result = transformModule({
+            code,
+            modulePath: 'src/App.jsx',
+            absolutePath: '/repo/src/App.jsx',
+            namespace: 'test',
+        })!;
+        const sandbox: Record<string, unknown> = { $dd_rc: runtime };
+        sandbox.globalThis = sandbox;
+        vm.createContext(sandbox);
+        vm.runInContext(result.code, sandbox);
+        return sandbox;
+    };
+
+    // The runtime before `k`, `j` and `q`, as an earlier release defines it.
+    const getOlderRuntime = () => ({
+        v: 3,
+        s: jest.fn((target: unknown) => target),
+        r: jest.fn(() => 1),
+        i: jest.fn(() => 1),
+        h: jest.fn(),
+        o: jest.fn(),
+        u: jest.fn((_token: number, value: unknown) => value),
+        x: jest.fn(),
+        current: jest.fn(),
+        tag: jest.fn(),
+    });
+
+    test.each([
+        { description: 'no runtime', getRuntime: () => undefined },
+        { description: 'an older runtime', getRuntime: getOlderRuntime },
+    ])('should run instrumented code with $description on the page', ({ getRuntime }) => {
+        const runtime = getRuntime();
+        const sandbox = runWith(
+            `${PRELUDE}
+            var queries = [];
+            function useQuery(options) { queries.push(options); }
+            function FeedPage() {
+                useQuery({ queryKey: ['feed'], queryFn: () => 'entries' });
+                useEffect(() => { globalThis.effectRan = true; });
+                return jsx('div', {});
+            }
+            globalThis.rendered = FeedPage();
+        `,
+            runtime,
+        );
+        expect(sandbox.rendered).toEqual({ type: 'div', props: {} });
+        (sandbox.effects as Array<() => void>)[0]();
+        expect(sandbox.effectRan).toBe(true);
+        expect((sandbox.queries as Array<{ queryFn: () => string }>)[0].queryFn()).toBe('entries');
+        const calledMethods = Object.entries(runtime ?? {}).filter(
+            ([, method]) => jest.isMockFunction(method) && method.mock.calls.length > 0,
+        );
+        expect(calledMethods).toEqual([]);
+    });
+});

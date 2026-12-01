@@ -2,7 +2,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
-import { REACT_BUILD_GLOBAL, REACT_RUNTIME_GLOBAL } from './constants';
+import { REACT_BUILD_GLOBAL, REACT_RUNTIME_GLOBAL, REACT_RUNTIME_VERSION } from './constants';
 
 /**
  * The snippet injected at the top of every chunk. It defines the runtime the transformed code
@@ -105,7 +105,7 @@ if (!g.${REACT_RUNTIME_GLOBAL}) {
         }
     };
     g.${REACT_RUNTIME_GLOBAL} = {
-        v: 3,
+        v: ${REACT_RUNTIME_VERSION},
         devtools: {
             renderers: renderers,
             onCommit: function (listener) {

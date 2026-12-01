@@ -6,7 +6,7 @@ import type MagicStringType from 'magic-string';
 import type { SourceMap } from 'magic-string';
 import path from 'path';
 
-import { REACT_RUNTIME_GLOBAL, RUNTIME_ALIAS } from './constants';
+import { REACT_RUNTIME_GLOBAL, REACT_RUNTIME_VERSION, RUNTIME_ALIAS } from './constants';
 import { computeSymbolId, getSymbolKey } from './ids';
 import { Instrumenter } from './instrument';
 import type {
@@ -75,7 +75,7 @@ const HOOK_NAME_RX = /^use[A-Z0-9]/;
 const PASCAL_CASE_RX = /^[A-Z][A-Za-z0-9_$]*$/;
 const QUICK_CHECK_RX = /jsx|createElement|\buse[A-Z]|createContext/;
 const ASYNC_RX = /\basync\b/;
-// Stands in for `$dd_rc` when the runtime snippet didn't run.
+// Stands in for `$dd_rc` when the runtime snippet didn't run, or when the page's runtime is older.
 const NOOP_RUNTIME =
     '{s:function(t){return t},r:function(){return 0},i:function(){return 0},h:function(){},o:function(){},u:function(k,v){return v},x:function(){},k:function(){},j:function(){return 0},q:function(o){return o}}';
 
@@ -115,9 +115,10 @@ export function transformModule(input: TransformInput): TransformOutput | undefi
     const prologueAt = ast.program.directives.length
         ? ast.program.directives[ast.program.directives.length - 1].end!
         : 0;
+    const pageRuntime = `globalThis.${REACT_RUNTIME_GLOBAL}`;
     s.prependLeft(
         prologueAt,
-        `${prologueAt ? '\n' : ''}var ${RUNTIME_ALIAS}=globalThis.${REACT_RUNTIME_GLOBAL}||${NOOP_RUNTIME};\n`,
+        `${prologueAt ? '\n' : ''}var ${RUNTIME_ALIAS}=${pageRuntime}&&${pageRuntime}.v>=${REACT_RUNTIME_VERSION}?${pageRuntime}:${NOOP_RUNTIME};\n`,
     );
     for (const site of detector.sites) {
         if (site.kind === 'wrap') {

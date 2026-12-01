@@ -7,9 +7,13 @@ export const PLUGIN_NAME = 'datadog-rum-react-plugin' as const;
 // Runtime contract with `@datadog/browser-rum-react`, defined by the snippet injected at the top
 // of every chunk (see runtime.ts).
 export const REACT_RUNTIME_GLOBAL = '$dd_rc';
+// Bump it whenever instrumented code calls a method older runtimes lack: modules use the
+// runtime on the page from this version on, and the no-op fallback otherwise.
+export const REACT_RUNTIME_VERSION = 4;
 export const REACT_BUILD_GLOBAL = '__DD_REACT__';
 // Module-local alias of `$dd_rc`, declared once per transformed module, with a no-op fallback
-// so instrumented code runs when the runtime is missing (for example in a foreign realm).
+// so instrumented code runs when the runtime is missing (for example in a foreign realm) or older
+// (defined first by another build on the page).
 export const RUNTIME_ALIAS = '$dd_m';
 // Variables the prologues declare in instrumented function bodies.
 export const CONTEXT_VAR = '$dd_c';
