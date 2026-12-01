@@ -61,7 +61,7 @@ When adding or changing `liveDebugger` configuration, update [`src/types.ts`](./
 
 ## Function IDs
 
-Every instrumented function passes its ID to `$dd_probes`, and to `$dd_catch` with Exception Replay. Outside the plugin, IDs are opaque: Datadog stores them with the symbols and the Browser Debugger SDK matches probes on them, so the format can change here alone. The ID is the first 12 characters of the base64url SHA-256 of the function's readable ID, which [`src/transform/functionId.ts`](./src/transform/functionId.ts) generates during the transform's traversal, and [`EXAMPLES.md`](./EXAMPLES.md#function-ids) describes.
+Every instrumented function passes its ID to `$dd_probes`, and to `$dd_catch` with Exception Replay. Outside the plugin, IDs are opaque: Datadog stores them with the symbols and the Browser Debugger SDK matches probes on them, so the format can change here alone. The ID is the first 12 characters of the base64url SHA-256 of the function's readable ID, which [`src/transform/functionId.ts`](./src/transform/functionId.ts) generates during the transform's traversal, as described below. The user docs only say that IDs are opaque and when they change, in [`EXAMPLES.md`](./EXAMPLES.md#function-ids): don't document the readable format there.
 
 - The code repeats the ID in every instrumented function, and readable IDs are long in large applications, where paths are deep: 115 characters on average in a sample of 15,000 files of a large application. Applications that serve or cache files without compressing them pay for every byte. On that sample, hashes cut the code that the instrumentation adds from 17.4 to 11.0 MB, or from 27.0 to 14.3 MB with Exception Replay, and V8's added parse time by 1 to 9%, or 17 to 27% with Exception Replay. Hashes compress worse than paths, though: the gzipped code grows from 1.78 to 2.04 MB, or from 2.37 to 2.51 MB with Exception Replay.
 - 72 bits keep collisions negligible: a build with a million functions has about one chance in ten billion of having one. The hash is stable across builds because the readable ID is, and changing how it's computed changes every function's ID.
@@ -69,6 +69,30 @@ Every instrumented function passes its ID to `$dd_probes`, and to `$dd_catch` wi
 - Only the symbols say which function an ID stands for, so the Browser Debugger SDK can't tell the file or the name of a function from its ID.
 
 Readable IDs:
+
+A function's readable ID is the path of its file, relative to the git repository root, followed by `;` and the function's qualified name. Without a git repository, the path is relative to the build root instead.
+
+The qualified name is the function's own name, prefixed by the qualified name of the closest named function or class around it: `<class>.` for methods and class properties, `<function>/` otherwise. Getters and setters end with `:get` and `:set`, and functions without a name are `<anonymous>`. Anonymous functions and classes don't prefix the names of the functions inside them, and neither do object literals. For example, in `src/cart.js`:
+
+| Function | Readable ID |
+| --- | --- |
+| `function add() {}` | `src/cart.js;add` |
+| `total` in `class Cart { total() {} }` | `src/cart.js;Cart.total` |
+| The `size` getter in `class Cart { get size() {} }` | `src/cart.js;Cart.size:get` |
+| The arrow in `class Cart { handler = () => {} }` | `src/cart.js;Cart.handler` |
+| The callback in `function doubleAll(xs) { return xs.map((x) => x * 2); }` | `src/cart.js;doubleAll/<anonymous>` |
+| `open` in `function make() { return class Box { open() {} }; }` | `src/cart.js;make/Box.open` |
+
+When several functions of a file have the same qualified name, such as two callbacks in the same function, the second one gets `#1`, the third one `#2`, and so on, in source order:
+
+```js
+function load() {
+    // src/cart.js;load/<anonymous>
+    fetchItems().then((items) => render(items));
+    // src/cart.js;load/<anonymous>#1
+    fetchPrices().then((prices) => render(prices));
+}
+```
 
 - The path part is computed once per module by [`getFunctionIdPath`](./src/paths.ts): the query string is removed, Yarn PnP virtual folders are resolved, and the path is made relative to the git repository root, or to the build root outside a repository. Symlinks are only resolved for files outside the root, so most modules don't touch the file system.
 - The name part has no line numbers, so a function keeps its ID when the code around it changes. Duplicate qualified names get a `#<n>` suffix in traversal order. The suffix is assigned before any skip check, so `namedOnly`, `functionTypes`, and skip comments don't change the IDs of other functions.
