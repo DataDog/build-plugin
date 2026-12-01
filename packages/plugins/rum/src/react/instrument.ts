@@ -11,6 +11,16 @@ type BabelTypesModule = typeof import('@babel/types');
 
 export type Owner = { kind: 'component' | 'class' | 'hook'; id: string };
 
+export type InstrumentOptions = { asyncContext: boolean };
+
+const QUERY_HOOKS = new Set([
+    'useQuery',
+    'useSuspenseQuery',
+    'useInfiniteQuery',
+    'useSuspenseInfiniteQuery',
+    'useMutation',
+]);
+
 /**
  * Adds the context prologues used for attribution (spec §3.4, M1 and M2):
  * - a component body pushes its ID while it renders: `const $dd_c = "<id>"; let $dd_p = $dd_m.r($dd_c)`;
@@ -21,6 +31,11 @@ export type Owner = { kind: 'component' | 'class' | 'hook'; id: string };
  * Bodies are wrapped in try/catch/finally: `finally` pops the context, `catch` tags the error
  * object with it.
  *
+ * With `asyncContext`, async functions outside components and hooks (store actions, API helpers)
+ * inherit their caller's context at entry and restore it after each `await` (spec §3.4, M5).
+ * Function-valued `queryFn` / `mutationFn` options of TanStack Query hooks called in a component or
+ * hook run in that component's context, even when they're module-level functions (spec §3.4, M8).
+ *
  * Nodes are instrumented children first: openings are prepended and closings appended, so when
  * insertions share a position (an arrow body ending with an `await` or with another arrow), the
  * inner one ends up nested inside the outer one.
@@ -30,17 +45,20 @@ export class Instrumenter {
     private readonly t: BabelTypesModule;
     private readonly s: MagicStringType;
     private readonly owners: Map<t.Node, Owner>;
+    private readonly options: InstrumentOptions;
 
     constructor(
         code: string,
         types: BabelTypesModule,
         s: MagicStringType,
         owners: Map<t.Node, Owner>,
+        options: InstrumentOptions,
     ) {
         this.code = code;
         this.t = types;
         this.s = s;
         this.owners = owners;
+        this.options = options;
     }
 
     instrument(program: t.Program) {
@@ -61,11 +79,52 @@ export class Instrumenter {
             this.forEachChild(node, (child) => this.walk(child, owner));
             if (owner && this.isInstrumentable(node)) {
                 this.instrumentInner(node, owner);
+            } else if (
+                !owner &&
+                this.options.asyncContext &&
+                node.async &&
+                this.isInstrumentable(node)
+            ) {
+                this.instrumentInheriting(node);
             }
             return;
         }
         const childOwner = t.isClass(node) ? this.owners.get(node) ?? owner : owner;
         this.forEachChild(node, (child) => this.walk(child, childOwner));
+        if (owner && owner.kind !== 'class' && t.isCallExpression(node)) {
+            this.wrapQueryOptions(node, owner);
+        }
+    }
+
+    // `useQuery(options)` becomes `useQuery($dd_m.q(options, $dd_c))`: the runtime wraps the
+    // options' function values so they run in the component's context.
+    private wrapQueryOptions(call: t.CallExpression, owner: Owner) {
+        const { t, s } = this;
+        const callee = call.callee;
+        const name = t.isIdentifier(callee)
+            ? callee.name
+            : t.isMemberExpression(callee) && t.isIdentifier(callee.property)
+              ? callee.property.name
+              : undefined;
+        const options = call.arguments[0];
+        if (!name || !QUERY_HOOKS.has(name) || !options || t.isSpreadElement(options)) {
+            return;
+        }
+        const hook = owner.kind === 'hook' ? `,${JSON.stringify(owner.id)}` : '';
+        const range = this.getExpressionRange(options);
+        s.prependLeft(range.start, `${RUNTIME_ALIAS}.q(`);
+        s.appendRight(range.end, `,${CONTEXT_VAR}${hook})`);
+    }
+
+    // Async functions outside components take the caller's context (`k()`) and push it again on
+    // every resume (`j()`).
+    private instrumentInheriting(fn: t.Function) {
+        const push = `${RUNTIME_ALIAS}.j(${CONTEXT_VAR})`;
+        this.rewriteAwaits(fn, push);
+        this.wrapBody(
+            fn,
+            `const ${CONTEXT_VAR}=${RUNTIME_ALIAS}.k();let ${TOKEN_VAR}=${push},${AWAIT_TEMP_VAR};`,
+        );
     }
 
     private instrumentOwner(fn: t.Function, owner: Owner) {

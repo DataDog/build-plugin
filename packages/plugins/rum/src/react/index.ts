@@ -51,6 +51,7 @@ export const getReactPlugin = (options: ReactOptionsWithDefaults, context: Globa
                         modulePath: getFunctionIdPath(id, repositoryRoot),
                         absolutePath: stripQuery(id),
                         namespace: options.namespace,
+                        asyncContext: options.asyncContext,
                         toOriginalPosition: getPositionMapper(this),
                     });
                     catalogue = undefined;

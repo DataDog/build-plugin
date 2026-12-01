@@ -238,6 +238,7 @@ export const validateReactOptions = (
                 /^[!@#$%^&*()=+~`-]/,
             ],
             namespace: reactOptions.namespace ?? service,
+            asyncContext: reactOptions.asyncContext ?? false,
             service,
             version,
             catalogue: {

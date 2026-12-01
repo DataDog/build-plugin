@@ -8,16 +8,17 @@ import vm from 'vm';
 import { getReactRuntimeSnippet } from './runtime';
 import { transformModule } from './transform';
 
-type Context = { c: string; hk?: string } | undefined;
+type Context = { c: string; hk?: string; a?: number } | undefined;
 type Runtime = { current: () => Context; tag: (error: unknown) => Context };
 
 // Transforms `code` and runs it with the injected runtime, returning the sandbox's globals.
-const run = (code: string) => {
+const run = (code: string, options: { asyncContext?: boolean } = {}) => {
     const result = transformModule({
         code,
         modulePath: 'src/App.jsx',
         absolutePath: '/repo/src/App.jsx',
         namespace: 'test',
+        asyncContext: options.asyncContext,
     });
     if (!result) {
         throw new Error('nothing transformed');
@@ -56,7 +57,7 @@ describe('React transform: attribution prologues', () => {
         `);
         expect(runtime.current()).toBeUndefined();
         (sandbox.effects as Array<() => void>)[0]();
-        expect(sandbox.seen).toEqual([{ c: idOf('SettingsPage'), hk: undefined }]);
+        expect(sandbox.seen).toEqual([{ c: idOf('SettingsPage'), hk: undefined, a: undefined }]);
         expect(runtime.current()).toBeUndefined();
     });
 
@@ -73,7 +74,9 @@ describe('React transform: attribution prologues', () => {
             ProfileForm();
         `);
         (sandbox.effects as Array<() => void>)[0]();
-        expect(sandbox.seen).toEqual([{ c: idOf('ProfileForm'), hk: idOf('useProfile') }]);
+        expect(sandbox.seen).toEqual([
+            { c: idOf('ProfileForm'), hk: idOf('useProfile'), a: undefined },
+        ]);
     });
 
     test('async functions created in a component get their context back after each await', async () => {
@@ -94,7 +97,7 @@ describe('React transform: attribution prologues', () => {
         // Suspended at the first await: nothing left on the stack.
         expect(runtime.current()).toBeUndefined();
         await expect(pending).resolves.toBe(42);
-        expect(sandbox.seen).toEqual([{ c: idOf('Uploader'), hk: undefined }]);
+        expect(sandbox.seen).toEqual([{ c: idOf('Uploader'), hk: undefined, a: undefined }]);
         expect(runtime.current()).toBeUndefined();
     });
 
@@ -128,6 +131,59 @@ describe('React transform: attribution prologues', () => {
         expect(runtime.tag(renderError)?.c).toBe(idOf('Thrower'));
         expect(runtime.tag(clickError)?.c).toBe(idOf('Button'));
         expect(runtime.current()).toBeUndefined();
+    });
+
+    test('module-level async functions inherit the caller context across awaits (asyncContext)', async () => {
+        const { sandbox, runtime, idOf } = run(
+            `${PRELUDE}
+            var seen = [];
+            var store = {
+                upload: async () => {
+                    await Promise.resolve();
+                    seen.push(globalThis.$dd_rc.current());
+                },
+            };
+            function UploadButton() {
+                globalThis.onClick = () => store.upload();
+                return jsx('button', {});
+            }
+            UploadButton();
+        `,
+            { asyncContext: true },
+        );
+        await (sandbox.onClick as () => Promise<void>)();
+        expect(sandbox.seen).toEqual([{ c: idOf('UploadButton'), hk: undefined, a: 1 }]);
+        expect(runtime.current()).toBeUndefined();
+    });
+
+    test('module-level async functions are left alone without asyncContext', async () => {
+        const { code } = run(`${PRELUDE}
+            var upload = async () => { await Promise.resolve(); };
+            function UploadButton() { return jsx('button', {}); }
+        `);
+        expect(code).not.toContain('$dd_m.k()');
+    });
+
+    test('TanStack Query functions run in the context of the component calling the hook', () => {
+        const { sandbox, idOf } = run(`${PRELUDE}
+            var seen = [];
+            var queries = [];
+            function useQuery(options) { queries.push(options); }
+            function fetchProfile() { seen.push(globalThis.$dd_rc.current()); }
+            function useProfile() {
+                return useQuery({ queryKey: ['profile'], queryFn: fetchProfile });
+            }
+            function ProfileForm() {
+                useProfile();
+                return jsx('form', {});
+            }
+            ProfileForm();
+        `);
+        // The library calls the query function later, outside any render.
+        (sandbox.queries as Array<{ queryFn: () => void }>)[0].queryFn();
+        expect(sandbox.seen).toEqual([
+            { c: idOf('ProfileForm'), hk: idOf('useProfile'), a: undefined },
+        ]);
     });
 
     test.each([

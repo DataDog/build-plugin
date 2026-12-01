@@ -16,6 +16,10 @@ import { REACT_BUILD_GLOBAL, REACT_RUNTIME_GLOBAL } from './constants';
  * - `h()` returns the component rendering now, for hook bodies;
  * - `u(token, value)` pops before an `await` and returns the awaited value unchanged;
  * - `x(error, token)` tags an error object with the context at `token` (the innermost wins);
+ * - `k()` returns the current context frame, and `j(frame)` pushes it back, for async functions
+ *   that inherit their caller's context (`asyncContext`);
+ * - `q(options, id, hookId)` copies TanStack Query options with `queryFn` / `mutationFn` wrapped
+ *   to run in the context of the component that called the hook;
  * - `current()` / `tag(error)` are read by the SDK when a request or an error starts;
  * - `devtools.onCommit(listener)` subscribes to React commits through the DevTools global hook,
  *   which this snippet installs (or wraps, when React DevTools or react-refresh installed it
@@ -26,10 +30,13 @@ var g = globalThis;
 if (!g.${REACT_RUNTIME_GLOBAL}) {
     var contexts = [];
     var hooks = [];
+    // 1 for frames pushed by an async function inheriting its caller's context.
+    var inherited = [];
     var tags = typeof WeakMap === 'function' ? new WeakMap() : undefined;
-    var push = function (id, hookId) {
+    var push = function (id, hookId, isInherited) {
         contexts.push(id);
         hooks.push(hookId);
+        inherited.push(isInherited ? 1 : 0);
         return contexts.length;
     };
     var commitListeners = [];
@@ -94,6 +101,7 @@ if (!g.${REACT_RUNTIME_GLOBAL}) {
         if (token > 0 && contexts.length >= token) {
             contexts.length = token - 1;
             hooks.length = token - 1;
+            inherited.length = token - 1;
         }
     };
     g.${REACT_RUNTIME_GLOBAL} = {
@@ -112,8 +120,39 @@ if (!g.${REACT_RUNTIME_GLOBAL}) {
             }
             return target;
         },
-        r: push,
-        i: push,
+        r: function (id) {
+            return push(id);
+        },
+        i: function (id, hookId) {
+            return push(id, hookId);
+        },
+        k: function () {
+            var index = contexts.length - 1;
+            return contexts[index] ? { c: contexts[index], hk: hooks[index] } : undefined;
+        },
+        j: function (frame) {
+            return push(frame && frame.c, frame && frame.hk, 1);
+        },
+        q: function (options, id, hookId) {
+            if (!options || typeof options !== 'object') {
+                return options;
+            }
+            var copy = Object.assign({}, options);
+            ['queryFn', 'mutationFn'].forEach(function (key) {
+                var fn = options[key];
+                if (typeof fn === 'function') {
+                    copy[key] = function () {
+                        var token = push(id, hookId);
+                        try {
+                            return fn.apply(this, arguments);
+                        } finally {
+                            pop(token);
+                        }
+                    };
+                }
+            });
+            return copy;
+        },
         h: function () {
             return contexts[contexts.length - 1];
         },
@@ -125,12 +164,14 @@ if (!g.${REACT_RUNTIME_GLOBAL}) {
         x: function (error, token) {
             var id = contexts[token - 1];
             if (tags && id && error && (typeof error === 'object' || typeof error === 'function') && !tags.has(error)) {
-                tags.set(error, { c: id, hk: hooks[token - 1] });
+                tags.set(error, { c: id, hk: hooks[token - 1], a: inherited[token - 1] || undefined });
             }
         },
         current: function () {
-            var id = contexts[contexts.length - 1];
-            return id ? { c: id, hk: hooks[hooks.length - 1] } : undefined;
+            var index = contexts.length - 1;
+            return contexts[index]
+                ? { c: contexts[index], hk: hooks[index], a: inherited[index] || undefined }
+                : undefined;
         },
         tag: function (error) {
             return tags && error && (typeof error === 'object' || typeof error === 'function') ? tags.get(error) : undefined;

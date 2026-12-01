@@ -52,6 +52,8 @@ export type TransformInput = {
     toOriginalPosition?: PositionMapper;
     // Context prologues for attribution. Stamps are always added.
     instrument?: boolean;
+    // Async functions outside components inherit their caller's context (opt-in).
+    asyncContext?: boolean;
 };
 
 export type TransformOutput = {
@@ -72,9 +74,10 @@ const JSX_CALLEE_RX = /^_?(jsxs?|jsxDEV)(\$\d+)?$/;
 const HOOK_NAME_RX = /^use[A-Z0-9]/;
 const PASCAL_CASE_RX = /^[A-Z][A-Za-z0-9_$]*$/;
 const QUICK_CHECK_RX = /jsx|createElement|\buse[A-Z]|createContext/;
+const ASYNC_RX = /\basync\b/;
 // Stands in for `$dd_rc` when the runtime snippet didn't run.
 const NOOP_RUNTIME =
-    '{s:function(t){return t},r:function(){return 0},i:function(){return 0},h:function(){},o:function(){},u:function(k,v){return v},x:function(){}}';
+    '{s:function(t){return t},r:function(){return 0},i:function(){return 0},h:function(){},o:function(){},u:function(k,v){return v},x:function(){},k:function(){},j:function(){return 0},q:function(o){return o}}';
 
 /**
  * Find the components, custom hooks and contexts of a module, stamp each with its stable ID, and
@@ -82,7 +85,8 @@ const NOOP_RUNTIME =
  * recognised by their compiled `jsx()` / `createElement()` calls as well as by JSX nodes.
  */
 export function transformModule(input: TransformInput): TransformOutput | undefined {
-    if (!QUICK_CHECK_RX.test(input.code)) {
+    const asyncContext = input.asyncContext === true && input.instrument !== false;
+    if (!QUICK_CHECK_RX.test(input.code) && !(asyncContext && ASYNC_RX.test(input.code))) {
         return undefined;
     }
 
@@ -96,21 +100,25 @@ export function transformModule(input: TransformInput): TransformOutput | undefi
     detector.visit(ast.program, []);
     detector.finish();
 
-    if (detector.sites.length === 0) {
+    const s = new MagicString(input.code);
+    if (input.instrument !== false) {
+        new Instrumenter(input.code, types, s, detector.owners, { asyncContext }).instrument(
+            ast.program,
+        );
+    }
+    // Modules with no component, hook or context, and nothing to instrument (with asyncContext,
+    // modules with async functions are instrumented even without components).
+    if (detector.sites.length === 0 && !s.hasChanged()) {
         return undefined;
     }
 
-    const s = new MagicString(input.code);
     const prologueAt = ast.program.directives.length
         ? ast.program.directives[ast.program.directives.length - 1].end!
         : 0;
-    s.appendLeft(
+    s.prependLeft(
         prologueAt,
         `${prologueAt ? '\n' : ''}var ${RUNTIME_ALIAS}=globalThis.${REACT_RUNTIME_GLOBAL}||${NOOP_RUNTIME};\n`,
     );
-    if (input.instrument !== false) {
-        new Instrumenter(input.code, types, s, detector.owners).instrument(ast.program);
-    }
     for (const site of detector.sites) {
         if (site.kind === 'wrap') {
             s.prependLeft(site.start, `${RUNTIME_ALIAS}.s(`);

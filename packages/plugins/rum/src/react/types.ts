@@ -9,6 +9,9 @@ export type ReactOptions = {
     // Prefix hashed into component IDs, so separate apps on one page get distinct IDs.
     // Defaults to `metadata.service`.
     namespace?: string;
+    // Async functions outside components (store actions, API helpers) inherit their caller's
+    // component context across awaits. Opt-in: it instruments every async function in app code.
+    asyncContext?: boolean;
     catalogue?: {
         // Where to write the catalogue. Keep it out of the deployed output: it holds source names.
         outputFile?: string;
@@ -21,6 +24,7 @@ export type ReactOptionsWithDefaults = {
     include: (string | RegExp)[];
     exclude: (string | RegExp)[];
     namespace: string;
+    asyncContext: boolean;
     service: string;
     version: string;
     catalogue: {
