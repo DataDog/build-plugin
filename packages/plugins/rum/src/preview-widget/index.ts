@@ -10,12 +10,14 @@ import path from 'path';
 
 import type { PreviewBaselineQuery, PreviewWidgetOptionsWithDefaults } from '../types';
 
+import { addFailingAudits } from './lighthouse';
+
 export const PREVIEW_ENV = 'preview';
 // Read by apps that initialize RUM themselves, to tag preview sessions.
 export const PREVIEW_GLOBAL = '__DD_RUM_PREVIEW__';
 export const WIDGET_FILE = 'rum-preview-widget.mjs';
 
-export type BaselineResult = { data: unknown } | { error: string };
+export type BaselineResult = { data: unknown; warnings?: string[] } | { error: string };
 
 type BaselineData = { views?: Record<string, Record<string, unknown>> } & Record<string, unknown>;
 
@@ -51,7 +53,14 @@ export const fetchBaseline = async (
             retries: 2,
             fetchImpl,
         });
-        return { data };
+        // The audit lists come from the Synthetics result of each view's latest Lighthouse run.
+        const warnings = await addFailingAudits(
+            data,
+            new URL(query.url).origin,
+            { apiKey: auth.apiKey, appKey: auth.appKey },
+            fetchImpl,
+        );
+        return { data, warnings };
     } catch (error: any) {
         return { error: `Could not query the baseline at ${query.url}: ${error.message}` };
     }
@@ -92,6 +101,7 @@ export const loadBaseline = async (
         warnings.push(queried.error);
         return { result: queried, warnings };
     }
+    warnings.push(...(queried.warnings ?? []));
     const fileData = file && 'data' in file ? file.data : undefined;
     return { result: { data: mergeBaselines(fileData, queried.data) }, warnings };
 };

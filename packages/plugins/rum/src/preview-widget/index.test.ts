@@ -91,7 +91,7 @@ describe('Preview widget baseline query', () => {
             fetchImpl as unknown as typeof fetch,
         );
 
-        expect(result).toEqual({ data: { views: { '/a': { sessions: 3 } } } });
+        expect(result).toEqual({ data: { views: { '/a': { sessions: 3 } } }, warnings: [] });
         const [, init] = fetchImpl.mock.calls[0] as unknown as [
             string,
             { headers: Record<string, string> },

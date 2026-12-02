@@ -199,6 +199,8 @@ Path to the baseline JSON, relative to the build root. It is inlined in the widg
 
 Fetches the baseline at build time from `url` with `baselineQuery.auth`, or the top-level `auth.apiKey` and `auth.appKey` (`DD_API_KEY` / `DD_APP_KEY`), so CI can use a read-only service account and no credential reaches the bundle. Query parameters: `application_id`, `env` (default `prod`), `window` (default `7d`), `limit`, and one `view` per entry of `views`. The response has the baseline shape above. `headers` are added to the request.
 
+When a view's `lighthouse` block has a `testId` and `resultId`, the plugin reads that Synthetics result's Lighthouse report (`POST /api/v1/synthetics/browser/tests/{testId}/results/{resultId}/artifacts` on the same host as `url`, then the signed URL it returns, without Datadog keys) and adds `failingAudits`: the accessibility audits that are scored and below 0.9. This needs `synthetics_read`. A view whose report can't be read keeps its score and logs a warning.
+
 With `baseline` also set, the file is merged under the query result per view, so it can add fields the query doesn't return, such as `lighthouse`. Missing keys or a failed request log a warning and the widget shows "No baseline".
 
 `helpers.rum.fetchPreviewBaseline(query, auth)` and `helpers.rum.mergePreviewBaselines(file, queried)` run the same steps outside a build, for dev servers.
