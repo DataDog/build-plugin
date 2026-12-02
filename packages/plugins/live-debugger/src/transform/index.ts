@@ -930,8 +930,6 @@ function formatOptionalArguments(args: (string | undefined)[]): string {
         count--;
     }
 
-    // A loop rather than slice, map and join, which would allocate two arrays for every exit
-    // of every instrumented function.
     let formatted = '';
     for (let i = 0; i < count; i++) {
         formatted += `, ${args[i] ?? 'void 0'}`;
