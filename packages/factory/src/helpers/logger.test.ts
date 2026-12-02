@@ -218,6 +218,40 @@ describe('logger', () => {
                 );
             });
 
+            test('Should ignore repeated resume and tag only the ongoing span.', () => {
+                const [logger] = setupLogger('testLogger');
+                const timer = logger.time('test time', { start: false, log: false });
+                timer.resume(100);
+                timer.resume(150);
+                timer.tag(['first'], { span: true });
+                timer.pause(200);
+                timer.tag(['paused'], { span: true });
+                timer.resume(300);
+                timer.tag(['second'], { span: true });
+                timer.end(500);
+
+                expect(timer.timer.spans).toEqual([
+                    { start: 100, end: 200, tags: ['plugin:testLogger', 'first'] },
+                    { start: 300, end: 500, tags: ['plugin:testLogger', 'second'] },
+                ]);
+                expect(timer.timer.tags).toEqual(['plugin:testLogger', 'level:debug']);
+                expect(timer.timer.total).toBe(300);
+            });
+
+            test('Should warn about an idle pause unless warnings are disabled.', () => {
+                const [logger] = setupLogger('testLogger');
+                const timer = logger.time('test time', { start: false, log: false });
+                timer.resume(100);
+                timer.pause(200);
+                timer.pause(undefined, false);
+                timer.end();
+
+                expect(logMock).not.toHaveBeenCalled();
+                timer.pause();
+                expect(logMock).toHaveBeenCalledTimes(1);
+                expect(getOutput(logMock, 0)).toContain('cannot be paused, no ongoing span.');
+            });
+
             test('Should not auto start the timer.', () => {
                 const [logger] = setupLogger('testLogger');
                 const timer = logger.time('test time 1', { start: false });
@@ -286,16 +320,6 @@ describe('logger', () => {
 
                 expect(timer.timer.tags).toContain('tag1');
                 expect(timer.timer.tags).toContain('tag2');
-            });
-
-            test('Should tag the spans.', () => {
-                const [logger] = setupLogger('testLogger');
-                const timer = logger.time('test time 1');
-                timer.tag(['tag1', 'tag2'], { span: true });
-                timer.end();
-
-                expect(timer.timer.spans[0].tags).toContain('tag1');
-                expect(timer.timer.spans[0].tags).toContain('tag2');
             });
         });
 
