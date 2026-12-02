@@ -31,8 +31,8 @@ const TARGET_ID = 'excalidraw';
 const EXCALIDRAW_PACKAGE_NAME = 'excalidraw-monorepo';
 const EXCALIDRAW_PACKAGE_JSON = 'package.json';
 const EXCALIDRAW_LOCKFILE = 'pnpm-lock.yaml';
-// pnpm also edits the workspace file, for example to add a new dependency's build
-// script to `allowBuilds` for approval, so cleanup restores it with the lockfile.
+// When pnpm saves new dependencies, it can also update settings in the workspace
+// file, such as catalogs, so cleanup restores it with the lockfile.
 const EXCALIDRAW_WORKSPACE = 'pnpm-workspace.yaml';
 const EXCALIDRAW_DEPENDENCIES = 'node_modules';
 const APP_DIRECTORY = 'excalidraw-app';

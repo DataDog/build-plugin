@@ -226,8 +226,7 @@ Vite config. Instrumentation pushes the app's main chunk past its service-worker
 precache limit, so setup also downgrades that `vite-plugin-pwa` error to a
 warning in every variant. Cleanup restores `package.json`, `pnpm-lock.yaml`,
 `pnpm-workspace.yaml` and the Vite config, then reinstalls the checkout's
-dependencies. Builds are written to
-`excalidraw-app/build/live-debugger-canary/`.
+dependencies. Builds are written to `excalidraw-app/build/live-debugger-canary/`.
 
 ### Mastodon target
 
