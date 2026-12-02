@@ -8,7 +8,7 @@ import type { Logger, PluginOptions } from '@dd/core/types';
 import { InjectPosition } from '@dd/core/types';
 import MagicString from 'magic-string';
 import path from 'path';
-import type { RenderedChunk } from 'rollup';
+import type { NormalizedOutputOptions, RenderChunkHook, RenderedChunk } from 'rollup';
 
 import { getContentToInject, isFileSupported, warnUnsupportedFile } from './helpers';
 import type { ContentsToInject } from './types';
@@ -17,51 +17,71 @@ import type { ContentsToInject } from './types';
 const TO_INJECT_ID = INJECTED_FILE;
 const TO_INJECT_SUFFIX = '?inject-proxy';
 
-export const getRollupPlugin = (
-    log: Logger,
-    contentsToInject: ContentsToInject,
-): PluginOptions['rollup'] => {
+// The capability exposed by Rolldown's renderChunk meta when nativeMagicString is enabled.
+// Keep this structural so Rollup and Vite do not need a dependency on Rolldown.
+interface NativeMagicString {
+    prepend(content: string): unknown;
+    append(content: string): unknown;
+}
+
+type RenderChunkMeta = Parameters<RenderChunkHook>[3];
+
+export const getRollupPlugin = (log: Logger, contentsToInject: ContentsToInject) => {
+    // Rollup's public hook type only describes the string result. Rolldown can
+    // also accept a native MagicString when it supplies one in the hook metadata.
+    function renderChunk(...args: Parameters<RenderChunkHook>): ReturnType<RenderChunkHook>;
+    // eslint-disable-next-line no-redeclare -- TypeScript overload for Rollup compatibility.
+    function renderChunk(
+        code: string,
+        chunk: RenderedChunk,
+        _options: NormalizedOutputOptions,
+        meta?: RenderChunkMeta & { magicString?: NativeMagicString },
+    ): ReturnType<RenderChunkHook> | { code: NativeMagicString } {
+        const { base, ext } = path.parse(chunk.fileName);
+        if (!isFileSupported(ext)) {
+            warnUnsupportedFile(log, ext, base);
+            return null;
+        }
+
+        const banner = getContentToInject(contentsToInject, InjectPosition.BEFORE, {
+            sourceOrHash: code,
+            fileName: chunk.fileName,
+            isEntry: chunk.isEntry,
+        });
+        const footer = getContentToInject(contentsToInject, InjectPosition.AFTER, {
+            sourceOrHash: code,
+            fileName: chunk.fileName,
+            isEntry: chunk.isEntry,
+        });
+
+        if (!banner && !footer) {
+            return null;
+        }
+
+        // The getter copies the chunk, so read it only for nonempty injections.
+        const s = meta?.magicString ?? new MagicString(code);
+        if (banner) {
+            s.prepend(`${banner}\n`);
+        }
+        if (footer) {
+            s.append(`\n${footer}`);
+        }
+
+        if (!(s instanceof MagicString)) {
+            // Rolldown generates the source map from the native object.
+            return { code: s };
+        }
+        return {
+            code: s.toString(),
+            map: s.generateMap({ file: chunk.fileName, hires: 'boundary' }),
+        };
+    }
+
     return {
         renderChunk: {
-            // Keep BEFORE and AFTER injections in their requested positions even when another
-            // plugin, such as Terser, transforms or reorders the chunk.
+            // Injections surround the complete chunk, and callbacks need its transformed code.
             order: 'post',
-            handler(code, chunk: RenderedChunk) {
-                const { base, ext } = path.parse(chunk.fileName);
-                if (!isFileSupported(ext)) {
-                    warnUnsupportedFile(log, ext, base);
-                    return null;
-                }
-
-                const banner = getContentToInject(contentsToInject, InjectPosition.BEFORE, {
-                    sourceOrHash: code,
-                    fileName: chunk.fileName,
-                    isEntry: chunk.isEntry,
-                });
-                const footer = getContentToInject(contentsToInject, InjectPosition.AFTER, {
-                    sourceOrHash: code,
-                    fileName: chunk.fileName,
-                    isEntry: chunk.isEntry,
-                });
-
-                if (!banner && !footer) {
-                    return null;
-                }
-
-                const s = new MagicString(code);
-
-                if (banner) {
-                    s.prepend(`${banner}\n`);
-                }
-                if (footer) {
-                    s.append(`\n${footer}`);
-                }
-
-                return {
-                    code: s.toString(),
-                    map: s.generateMap({ file: chunk.fileName, hires: 'boundary' }),
-                };
-            },
+            handler: renderChunk,
         },
         async resolveId(source, importer, options) {
             if (isInjectionFile(source)) {
@@ -120,5 +140,5 @@ export const getRollupPlugin = (
             }
             return null;
         },
-    };
+    } satisfies NonNullable<PluginOptions['rollup']>;
 };
