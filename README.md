@@ -188,6 +188,16 @@ Follow the specific documentation for each bundler:
         previewWidget?: {
             enable?: boolean;
             baseline?: string;
+            baselineQuery?: {
+                url: string;
+                applicationId: string;
+                env?: string;
+                window?: '1d' | '7d' | '30d';
+                limit?: number;
+                views?: string[];
+                headers?: Record<string, string>;
+                auth?: { apiKey?: string; appKey?: string };
+            };
             version?: string;
             site?: string;
             minSessions?: number;
@@ -526,6 +536,16 @@ datadogWebpackPlugin({
         previewWidget?: {
             enable?: boolean,
             baseline?: string,
+            baselineQuery?: {
+                url: string,
+                applicationId: string,
+                env?: string,
+                window?: '1d' | '7d' | '30d',
+                limit?: number,
+                views?: string[],
+                headers?: Record<string, string>,
+                auth?: { apiKey?: string, appKey?: string },
+            },
             version?: string,
             site?: string,
             minSessions?: number,

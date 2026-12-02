@@ -25,10 +25,26 @@ export type SourceCodeContextOptions =
     | DebugIdSourceCodeContextOptions
     | ServiceVersionSourceCodeContextOptions;
 
+export type PreviewBaselineQuery = {
+    // Full URL of the baseline route; called with `auth.apiKey` and `auth.appKey`.
+    url: string;
+    applicationId: string;
+    env?: string;
+    window?: '1d' | '7d' | '30d';
+    limit?: number;
+    views?: string[];
+    // Extra request headers, for instance to reach a test deployment.
+    headers?: Record<string, string>;
+    // Keys for this request only. Defaults to `auth.apiKey` and `auth.appKey`.
+    auth?: { apiKey?: string; appKey?: string };
+};
+
 export type PreviewWidgetOptions = {
     enable?: boolean;
-    // Path to the production baseline JSON, relative to the build root.
+    // Path to a baseline JSON, relative to the build root. Merged under `baselineQuery` results.
     baseline?: string;
+    // Fetches the baseline at build time with the build's API and application keys.
+    baselineQuery?: PreviewBaselineQuery;
     // Commit sha the preview is tagged with. Defaults to the current git HEAD.
     version?: string;
     // Datadog site for explorer links. Defaults to `auth.site`.

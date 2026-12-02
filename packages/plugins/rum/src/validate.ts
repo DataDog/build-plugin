@@ -248,6 +248,13 @@ export const validatePreviewWidgetOptions = (
     if (cfg.baseline !== undefined && typeof cfg.baseline !== 'string') {
         toReturn.errors.push(`${red('"rum.previewWidget.baseline"')} must be a file path.`);
     }
+    const query = cfg.baselineQuery;
+    if (query && (typeof query.url !== 'string' || !query.url)) {
+        toReturn.errors.push(`Missing ${red('"rum.previewWidget.baselineQuery.url"')}.`);
+    }
+    if (query && (typeof query.applicationId !== 'string' || !query.applicationId)) {
+        toReturn.errors.push(`Missing ${red('"rum.previewWidget.baselineQuery.applicationId"')}.`);
+    }
     if (
         cfg.minSessions !== undefined &&
         (typeof cfg.minSessions !== 'number' || cfg.minSessions < 0)

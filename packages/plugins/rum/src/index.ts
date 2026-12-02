@@ -9,7 +9,12 @@ import path from 'path';
 import type { RumInitConfiguration, RumPublicApi } from './browserSdkTypes';
 import { CONFIG_KEY, PLUGIN_NAME } from './constants';
 import { getSourceCodeContextSnippet } from './getSourceCodeContextSnippet';
-import { getPreviewWidgetInjection, WIDGET_FILE } from './preview-widget';
+import {
+    fetchBaseline,
+    getPreviewWidgetInjection,
+    mergeBaselines,
+    WIDGET_FILE,
+} from './preview-widget';
 import { getPrivacyPlugin } from './privacy';
 import { getInjectionValue } from './sdk';
 import type { RumOptions, RumOptionsWithSdk } from './types';
@@ -18,7 +23,9 @@ import { validateOptions } from './validate';
 export { CONFIG_KEY, PLUGIN_NAME };
 
 export const helpers = {
-    // Add the helpers you'd like to expose here.
+    // Lets dev servers fetch the preview widget baseline outside a build.
+    fetchPreviewBaseline: fetchBaseline,
+    mergePreviewBaselines: mergeBaselines,
 };
 
 export type types = {

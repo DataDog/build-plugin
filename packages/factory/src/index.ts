@@ -65,6 +65,7 @@ export const helpers = {
     // Each product should have a unique entry.
     // #helpers-injection-marker
     [metrics.CONFIG_KEY]: metrics.helpers,
+    [rum.CONFIG_KEY]: rum.helpers,
     // #helpers-injection-marker
 };
 

@@ -21,6 +21,7 @@ Interact with Real User Monitoring (RUM) directly from your build system.
     -   [rum.sourceCodeContext.debugId](#rumsourcecodecontextdebugid)
 -   [Preview widget](#preview-widget)
     -   [rum.previewWidget.baseline](#rumpreviewwidgetbaseline)
+    -   [rum.previewWidget.baselineQuery](#rumpreviewwidgetbaselinequery)
     -   [rum.previewWidget.version](#rumpreviewwidgetversion)
     -   [rum.previewWidget.minSessions](#rumpreviewwidgetminsessions)
 <!-- #toc -->
@@ -52,6 +53,16 @@ rum?: {
     previewWidget?: {
         enable?: boolean;
         baseline?: string;
+        baselineQuery?: {
+            url: string;
+            applicationId: string;
+            env?: string;
+            window?: '1d' | '7d' | '30d';
+            limit?: number;
+            views?: string[];
+            headers?: Record<string, string>;
+            auth?: { apiKey?: string; appKey?: string };
+        };
         version?: string;
         site?: string;
         minSessions?: number;
@@ -183,6 +194,14 @@ Path to the baseline JSON, relative to the build root. It is inlined in the widg
     }
 }
 ```
+
+### rum.previewWidget.baselineQuery
+
+Fetches the baseline at build time from `url` with `baselineQuery.auth`, or the top-level `auth.apiKey` and `auth.appKey` (`DD_API_KEY` / `DD_APP_KEY`), so CI can use a read-only service account and no credential reaches the bundle. Query parameters: `application_id`, `env` (default `prod`), `window` (default `7d`), `limit`, and one `view` per entry of `views`. The response has the baseline shape above. `headers` are added to the request.
+
+With `baseline` also set, the file is merged under the query result per view, so it can add fields the query doesn't return, such as `lighthouse`. Missing keys or a failed request log a warning and the widget shows "No baseline".
+
+`helpers.rum.fetchPreviewBaseline(query, auth)` and `helpers.rum.mergePreviewBaselines(file, queried)` run the same steps outside a build, for dev servers.
 
 ### rum.previewWidget.version
 
