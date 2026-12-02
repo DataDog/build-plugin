@@ -15,6 +15,7 @@ import {
     getSessionsUrl,
     getSeverity,
     getViewBaseline,
+    isLcpUnavailable,
     shortSelector,
     shortSha,
 } from './format';
@@ -78,7 +79,9 @@ export const renderLauncher = (state: State, ctx: RenderContext): string => {
         const lcp = state.view?.lcpMs;
         const base = getCurrentViewBaseline(state, ctx)?.lcp_p75_ms;
         content = `<span class="ico" style="width:36px;height:36px">${rumIcon(22)}</span>`;
-        if (lcp === undefined) {
+        if (isLcpUnavailable(state.view)) {
+            content += '<span class="faint">LCP on full loads only</span>';
+        } else if (lcp === undefined) {
             content += '<span class="faint">Measuring…</span>';
         } else {
             content += `<span>LCP ${formatMetric('lcp', lcp)}</span>`;
@@ -157,7 +160,8 @@ const perfBody = (state: State, ctx: RenderContext): string => {
     const view = state.view;
     const baselineFailed = state.baseline.status === 'failed';
     const viewBaseline = getCurrentViewBaseline(state, ctx);
-    const measuring = view?.lcpMs === undefined;
+    const lcpUnavailable = isLcpUnavailable(view);
+    const measuring = view?.lcpMs === undefined && !lcpUnavailable;
     let html = '';
 
     for (const [metric, label, key] of METRICS) {
@@ -169,6 +173,14 @@ const perfBody = (state: State, ctx: RenderContext): string => {
                 label,
                 '<span class="sub" style="font-size:13px">Waiting</span>',
                 'Interact with the page to measure',
+            );
+            continue;
+        }
+        if (metric === 'lcp' && lcpUnavailable) {
+            html += metricRow(
+                label,
+                '<span class="sub" style="font-size:13px">Not measured</span>',
+                'Measured on full page loads. Reload to measure.',
             );
             continue;
         }

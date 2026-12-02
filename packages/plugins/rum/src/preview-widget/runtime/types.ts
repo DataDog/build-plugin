@@ -33,6 +33,7 @@ export type RumViewEventLike = {
         id: string;
         name?: string;
         url?: string;
+        loading_type?: string;
         largest_contentful_paint?: number;
         interaction_to_next_paint?: number;
         cumulative_layout_shift?: number;
@@ -48,6 +49,8 @@ export type RumViewEventLike = {
 export type LiveView = {
     id: string;
     name: string;
+    // The SDK measures LCP only for `initial_load` views.
+    loadingType?: string;
     lcpMs?: number;
     inpMs?: number;
     cls?: number;

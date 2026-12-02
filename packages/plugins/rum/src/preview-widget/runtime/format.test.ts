@@ -10,6 +10,7 @@ import {
     getSessionsUrl,
     getSeverity,
     getViewBaseline,
+    isLcpUnavailable,
     parseBaseline,
     shortSelector,
     toLiveView,
@@ -97,5 +98,12 @@ describe('Preview widget format', () => {
             ['color-contrast', false],
         ]);
         expect(diffAudits(violations, undefined).some((f) => f.isNew)).toBe(false);
+    });
+
+    test('Should only give up on LCP for in-app navigations', () => {
+        const view = { id: 'v', name: '/a', errorCount: 0 };
+        expect(isLcpUnavailable({ ...view, loadingType: 'route_change' })).toBe(true);
+        expect(isLcpUnavailable({ ...view, loadingType: 'initial_load' })).toBe(false);
+        expect(isLcpUnavailable({ ...view, loadingType: 'route_change', lcpMs: 900 })).toBe(false);
     });
 });

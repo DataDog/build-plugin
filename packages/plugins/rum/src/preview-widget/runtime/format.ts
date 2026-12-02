@@ -102,6 +102,7 @@ export const toLiveView = (event: RumViewEventLike): LiveView => {
     return {
         id: view.id,
         name: view.name || (view.url ? new URL(view.url).pathname : ''),
+        loadingType: view.loading_type,
         lcpMs: toMs(view.largest_contentful_paint),
         inpMs: toMs(view.interaction_to_next_paint),
         cls: view.cumulative_layout_shift,
@@ -197,3 +198,7 @@ export const diffAudits = (
             isNew: !!failingInProd && !failingInProd.includes(violation.id),
         }))
         .sort((a, b) => Number(b.isNew) - Number(a.isNew));
+
+// LCP that will never arrive: the SDK skips it on in-app navigations.
+export const isLcpUnavailable = (view: LiveView | undefined): boolean =>
+    !!view && view.lcpMs === undefined && view.loadingType === 'route_change';
