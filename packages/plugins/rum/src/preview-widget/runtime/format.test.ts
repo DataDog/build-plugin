@@ -3,6 +3,7 @@
 // Copyright 2019-Present Datadog, Inc.
 
 import {
+    diffAudits,
     formatDelta,
     formatMetric,
     getPreviewQuery,
@@ -84,5 +85,17 @@ describe('Preview widget format', () => {
     test('Should keep the end of a long selector', () => {
         expect(shortSelector('#app>DIV.a>DIV.b>P.c')).toBe('…>DIV.b>P.c');
         expect(shortSelector('button.pay')).toBe('button.pay');
+    });
+
+    test('Should mark only rules missing from production as new', () => {
+        const violations = [
+            { id: 'color-contrast', nodes: [{ target: ['a'] }] },
+            { id: 'button-name', nodes: [{ target: ['b'] }] },
+        ];
+        expect(diffAudits(violations, ['color-contrast']).map((f) => [f.id, f.isNew])).toEqual([
+            ['button-name', true],
+            ['color-contrast', false],
+        ]);
+        expect(diffAudits(violations, undefined).some((f) => f.isNew)).toBe(false);
     });
 });

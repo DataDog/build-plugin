@@ -9,7 +9,11 @@ export type ViewBaseline = {
     cls_p75?: number;
     lighthouse?: {
         a11y?: number;
+        // Absent when the production report couldn't be read; the widget then shows the score only.
         failingAudits?: string[];
+        auditedAt?: string;
+        testId?: string;
+        resultId?: string;
     };
 };
 

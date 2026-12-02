@@ -2,7 +2,14 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
-import type { Baseline, LiveView, RumViewEventLike, ViewBaseline } from './types';
+import type {
+    AuditFinding,
+    AxeViolation,
+    Baseline,
+    LiveView,
+    RumViewEventLike,
+    ViewBaseline,
+} from './types';
 
 export type Metric = 'lcp' | 'inp' | 'cls';
 export type Severity = 'bad' | 'ok' | 'good';
@@ -138,20 +145,20 @@ export const formatWindow = (window?: string): string => {
     return `last ${count} ${label}${count === '1' ? '' : 's'}`;
 };
 
-export const formatAge = (from: string | undefined, now: number): string => {
+export const formatAge = (from: string | undefined, now: number, verb: string): string => {
     const time = from ? Date.parse(from) : NaN;
     if (Number.isNaN(time)) {
         return '';
     }
     const minutes = Math.max(0, Math.round((now - time) / 60000));
     if (minutes < 60) {
-        return `built ${minutes} min ago`;
+        return `${verb} ${minutes} min ago`;
     }
     const hours = Math.round(minutes / 60);
     if (hours < 48) {
-        return `built ${hours} h ago`;
+        return `${verb} ${hours} h ago`;
     }
-    return `built ${Math.round(hours / 24)} d ago`;
+    return `${verb} ${Math.round(hours / 24)} d ago`;
 };
 
 export const getFileName = (url?: string): string | undefined => {
@@ -173,3 +180,20 @@ export const shortSelector = (selector: string): string => {
     const parts = selector.split('>');
     return parts.length > 2 ? `…>${parts.slice(-2).join('>')}` : selector;
 };
+
+const toSelector = (target: unknown[]): string =>
+    target.map((part) => (Array.isArray(part) ? part.join(' ') : String(part))).join(' ');
+
+// A rule is new only when production's failing audits are known and don't include it.
+export const diffAudits = (
+    violations: AxeViolation[],
+    failingInProd: string[] | undefined,
+): AuditFinding[] =>
+    violations
+        .map((violation) => ({
+            id: violation.id,
+            help: violation.help ?? '',
+            selectors: violation.nodes.map((node) => toSelector(node.target)),
+            isNew: !!failingInProd && !failingInProd.includes(violation.id),
+        }))
+        .sort((a, b) => Number(b.isNew) - Number(a.isNew));

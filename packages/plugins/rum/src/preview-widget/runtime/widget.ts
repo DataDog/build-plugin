@@ -2,7 +2,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
-import { DEFAULT_MIN_SESSIONS, parseBaseline, toLiveView } from './format';
+import { DEFAULT_MIN_SESSIONS, diffAudits, parseBaseline, toLiveView } from './format';
 import type { Corner, Point, Size } from './position';
 import {
     CLICK_THRESHOLD,
@@ -13,7 +13,7 @@ import {
     nearestCorner,
 } from './position';
 import { STYLES } from './styles';
-import type { AuditFinding, PreviewWidgetRuntimeConfig, RumViewEventLike } from './types';
+import type { PreviewWidgetRuntimeConfig, RumViewEventLike } from './types';
 import type { RenderContext, State, Tab } from './view';
 import { renderLauncher, renderPanel } from './view';
 
@@ -54,9 +54,6 @@ const writePersisted = (value: Persisted) => {
         // Storage can be unavailable; the widget works without it.
     }
 };
-
-const toSelector = (target: unknown[]): string =>
-    target.map((part) => (Array.isArray(part) ? part.join(' ') : String(part))).join(' ');
 
 const queryTarget = (selector: string): Element | null => {
     try {
@@ -316,14 +313,8 @@ class PreviewWidget {
             }
             const failingInProd =
                 this.state.baseline.data?.views[this.state.view?.name || this.ctx.pageViewName]
-                    ?.lighthouse?.failingAudits ?? [];
-            const findings: AuditFinding[] = result.violations.map((violation) => ({
-                id: violation.id,
-                help: violation.help ?? '',
-                selectors: violation.nodes.map((node) => toSelector(node.target)),
-                isNew: !failingInProd.includes(violation.id),
-            }));
-            findings.sort((a, b) => Number(b.isNew) - Number(a.isNew));
+                    ?.lighthouse?.failingAudits;
+            const findings = diffAudits(result.violations, failingInProd);
             this.state.audit = { status: 'done', findings };
             const newCount = findings.filter((finding) => finding.isNew).length;
             this.announce(

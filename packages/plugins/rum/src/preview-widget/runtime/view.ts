@@ -202,7 +202,7 @@ const perfBody = (state: State, ctx: RenderContext): string => {
             '<div class="note">Not enough production sessions for this view to compute a baseline. Live values above still apply.</div>';
     } else {
         const data = state.baseline.data!;
-        const meta = [formatWindow(data.window), formatAge(data.generatedAt, ctx.now)]
+        const meta = [formatWindow(data.window), formatAge(data.generatedAt, ctx.now, 'built')]
             .filter(Boolean)
             .join(' · ');
         html += `<div class="sub faint" style="margin-top:10px">Baseline: prod p75${meta ? `, ${esc(meta)}` : ''}</div>`;
@@ -236,20 +236,27 @@ const a11yBody = (state: State, ctx: RenderContext): string => {
     }
 
     const findings = audit.findings ?? [];
-    const lighthouse = getCurrentViewBaseline(state, ctx)?.lighthouse;
+    // Lighthouse runs come from synthetic tests, so they don't depend on real-user session counts.
+    const lighthouse = state.baseline.data?.views[viewName(state, ctx)]?.lighthouse;
+    const canDiff = !!lighthouse?.failingAudits;
     const newCount = getNewFailingCount(state);
-    const title = lighthouse
+    const title = canDiff
         ? `${newCount === 0 ? 'No' : newCount} new failing audit${newCount === 1 ? '' : 's'} vs production`
         : `${findings.length} failing audit${findings.length === 1 ? '' : 's'}`;
-    const context = lighthouse
-        ? lighthouse.a11y !== undefined
-            ? `Lighthouse accessibility in prod: ${Math.round(lighthouse.a11y)}`
-            : 'Lighthouse failing audits in prod'
-        : 'No Lighthouse baseline for this view';
+    const audited = formatAge(lighthouse?.auditedAt, ctx.now, 'audited');
+    const score =
+        lighthouse?.a11y !== undefined
+            ? `Lighthouse accessibility in prod: ${Math.round(lighthouse.a11y)}${audited ? ` · ${audited}` : ''}`
+            : '';
+    const context = !lighthouse
+        ? 'No Lighthouse baseline for this view'
+        : canDiff
+          ? score || 'Lighthouse failing audits in prod'
+          : `${score || 'Lighthouse audit in prod'}. Its audit list isn’t available, so nothing is compared.`;
     let html = `<div style="padding-top:6px" class="ttl">${title}</div><div class="sub" style="margin-bottom:6px">${context}</div>`;
     findings.forEach((finding, index) => {
         const count = finding.selectors.length;
-        const pill = lighthouse
+        const pill = canDiff
             ? `<span class="pill ${finding.isNew ? 'bad' : 'mut'}">${finding.isNew ? 'New' : 'Also in prod'}</span>`
             : '';
         html +=
