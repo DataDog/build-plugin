@@ -209,13 +209,13 @@ links to the job and pipeline. The CI notify job posts it as is.
 The `excalidraw` target builds the public
 [Excalidraw](https://github.com/excalidraw/excalidraw) app (`excalidraw-app`)
 with Vite. By default it expects a checkout next to this repository, with its
-dependencies installed. Excalidraw pins Yarn 1 through its `packageManager`
-field, so `yarn` must honor that field in its checkout, for example through
+dependencies installed. Excalidraw pins pnpm through its `packageManager`
+field, so `pnpm` must honor that field in its checkout, for example through
 Corepack:
 
 ```bash
 git clone https://github.com/excalidraw/excalidraw.git ../excalidraw
-(cd ../excalidraw && yarn install --frozen-lockfile)
+(cd ../excalidraw && pnpm install --frozen-lockfile)
 yarn cli canary excalidraw
 ```
 
@@ -224,8 +224,9 @@ Babel peer dependencies into the checkout, and generates
 `excalidraw-app/vite.config.live-debugger-canary.mjs`, which wraps the app's
 Vite config. Instrumentation pushes the app's main chunk past its service-worker
 precache limit, so setup also downgrades that `vite-plugin-pwa` error to a
-warning in every variant. Cleanup restores `package.json`, `yarn.lock`, and the
-Vite config, then reinstalls the checkout's dependencies. Builds are written to
+warning in every variant. Cleanup restores `package.json`, `pnpm-lock.yaml`,
+`pnpm-workspace.yaml` and the Vite config, then reinstalls the checkout's
+dependencies. Builds are written to
 `excalidraw-app/build/live-debugger-canary/`.
 
 ### Mastodon target
