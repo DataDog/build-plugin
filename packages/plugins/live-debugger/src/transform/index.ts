@@ -930,10 +930,13 @@ function formatOptionalArguments(args: (string | undefined)[]): string {
         count--;
     }
 
-    return args
-        .slice(0, count)
-        .map((arg) => `, ${arg ?? 'void 0'}`)
-        .join('');
+    // A loop rather than slice, map and join, which would allocate two arrays for every exit
+    // of every instrumented function.
+    let formatted = '';
+    for (let i = 0; i < count; i++) {
+        formatted += `, ${args[i] ?? 'void 0'}`;
+    }
+    return formatted;
 }
 
 function getLeadingWrapperParens(code: string, start: number, end: number): number[] {
