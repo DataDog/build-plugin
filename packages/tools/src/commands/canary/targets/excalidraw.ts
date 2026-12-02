@@ -180,8 +180,8 @@ const setupExcalidraw = async (context: TargetSetupContext): Promise<void> => {
         },
     });
 
-    // Excalidraw is a pnpm workspace, and pnpm adds dependencies to its root
-    // package only with --workspace-root.
+    // Excalidraw is a pnpm workspace, so --workspace-root adds the dependencies
+    // to its root package.
     const addSpec: CommandSpec = {
         command: 'pnpm',
         args: ['add', '--save-dev', '--workspace-root', ...packageSpecifiers],
