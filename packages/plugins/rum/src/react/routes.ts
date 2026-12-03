@@ -357,11 +357,8 @@ export class RouteDetector {
         return {};
     }
 
-    /**
-     * The component a lazy loader resolves to. In `object` mode the loader returns a module-like
-     * object and `key` names its component (`Component` for React Router, `default` for
-     * `React.lazy`); in `value` mode it returns the component itself.
-     */
+    // The component a lazy loader resolves to: `object` loaders return a module-like object whose
+    // `key` is the component (`Component`, or `default` for `React.lazy`), `value` loaders return it.
     private resolveLoader(
         fn: t.Function,
         mode: 'object' | 'value',
