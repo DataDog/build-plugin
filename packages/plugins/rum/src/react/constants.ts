@@ -25,6 +25,7 @@ export const AWAIT_TEMP_VAR = '$dd_t';
 export const ERROR_VAR = '$dd_e';
 
 export const CATALOGUE_SCHEMA_VERSION = 1;
+export const RANGES_SCHEMA_VERSION = 1;
 export const COMPONENT_ID_LENGTH = 8;
 export const BUILD_ID_LENGTH = 16;
 

@@ -81,3 +81,26 @@ export type Catalogue = {
     hooks: CatalogueSymbol[];
     contexts: CatalogueSymbol[];
 };
+
+// A component's or hook's code in an emitted chunk: `[start, end, id]`, as UTF-16 offsets into the
+// chunk's code, `end` exclusive. Ranges nest when components are declared inside other functions.
+export type CodeRange = [start: number, end: number, id: string];
+
+export type ChunkRanges = {
+    // Path relative to the output directory, as served.
+    file: string;
+    length: number;
+    // Offset of each line's first character, to map stack frames' `line:column`.
+    line_starts: number[];
+    ranges: CodeRange[];
+};
+
+// `react-ranges.json`, next to the catalogue. Builds that share a catalogue share its build ID and
+// can each upload their own chunks' ranges.
+export type Ranges = {
+    schema: number;
+    build_id: string;
+    service: string;
+    version: string;
+    chunks: ChunkRanges[];
+};

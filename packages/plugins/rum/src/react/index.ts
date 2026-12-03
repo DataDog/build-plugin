@@ -12,11 +12,20 @@ import path from 'path';
 
 import { CatalogueBuilder } from './catalogue';
 import { PLUGIN_NAME, RESOLVED_RUNTIME_MODULE_ID, RUNTIME_MODULE_ID } from './constants';
+import { buildRanges } from './ranges';
 import { getReactRuntimeSnippet } from './runtime';
 import { getRuntimeModuleCode, transformModule } from './transform';
 import type { PositionMapper } from './transform';
 import type { Catalogue, ReactOptionsWithDefaults } from './types';
-import { uploadCatalogue } from './upload';
+import { getRangesIntakeUrl, uploadCatalogue, uploadRanges } from './upload';
+
+const JS_OUTPUT_TYPES = new Set(['js', 'mjs', 'cjs']);
+
+// `react-catalogue.json` → `react-ranges.json`, `<name>.json` → `<name>.ranges.json`.
+export const getRangesFile = (catalogueFile: string) =>
+    path.basename(catalogueFile) === 'react-catalogue.json'
+        ? path.join(path.dirname(catalogueFile), 'react-ranges.json')
+        : catalogueFile.replace(/(\.json)?$/, '.ranges.json');
 
 export { PLUGIN_NAME };
 
@@ -99,6 +108,39 @@ export const getReactPlugin = (options: ReactOptionsWithDefaults, context: Globa
             const intakeUrl = getDDEnvValue('REACT_CATALOGUE_INTAKE_URL');
             if (options.catalogue.upload && intakeUrl) {
                 await uploadCatalogue(intakeUrl, final, log);
+            }
+        },
+        // The emitted chunks as written, after minification and injections.
+        async buildReport(report) {
+            await context.artifactsReady;
+            const timer = log.time('react chunk ranges');
+            try {
+                const outDir = context.bundler.outDir;
+                const chunks = await Promise.all(
+                    (report.outputs ?? [])
+                        .filter((output) => JS_OUTPUT_TYPES.has(output.type))
+                        .map(async (output) => ({
+                            file: path.relative(outDir, output.filepath).split(path.sep).join('/'),
+                            code: await fs.promises.readFile(output.filepath, 'utf8'),
+                        })),
+                );
+                const ranges = buildRanges(getCatalogue(), chunks);
+                const rangesFile = getRangesFile(options.catalogue.outputFile);
+                await fs.promises.mkdir(path.dirname(rangesFile), { recursive: true });
+                await fs.promises.writeFile(rangesFile, `${JSON.stringify(ranges)}\n`);
+                const count = ranges.chunks.reduce((sum, chunk) => sum + chunk.ranges.length, 0);
+                log.info(
+                    `React chunk ranges ${ranges.build_id}: ${count} ranges in ${ranges.chunks.length} chunks`,
+                );
+
+                const intakeUrl = getDDEnvValue('REACT_CATALOGUE_INTAKE_URL');
+                if (options.catalogue.upload && intakeUrl) {
+                    await uploadRanges(getRangesIntakeUrl(intakeUrl), ranges, log);
+                }
+            } catch (error) {
+                log.warn(`React chunk ranges failed: ${error}`);
+            } finally {
+                timer.end();
             }
         },
     };
