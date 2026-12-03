@@ -87,6 +87,9 @@ export type Catalogue = {
     version: string;
     namespace: string;
     plugin: string;
+    // The repository and commit built, when the build plugins' git data is available. Not part of
+    // the build ID.
+    git?: { repository_url: string; hash: string };
     components: CatalogueComponent[];
     hooks: CatalogueSymbol[];
     contexts: CatalogueSymbol[];

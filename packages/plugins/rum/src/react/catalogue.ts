@@ -2,6 +2,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
+import type { RepositoryData } from '@dd/core/types';
 import { createHash } from 'crypto';
 
 import { BUILD_ID_LENGTH, CATALOGUE_SCHEMA_VERSION } from './constants';
@@ -136,3 +137,10 @@ export const getPageIds = (catalogue: Catalogue): string[] => [
             .map((route) => route.chain[route.chain.length - 1]),
     ),
 ];
+
+// Git data is provenance, not resolution input: it stays out of the build ID, so identical
+// catalogues built from different commits share it.
+export const withGit = (catalogue: Catalogue, git: RepositoryData | undefined): Catalogue =>
+    git?.remote && git.hash
+        ? { ...catalogue, git: { repository_url: git.remote, hash: git.hash } }
+        : catalogue;

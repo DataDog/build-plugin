@@ -2,9 +2,10 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
+import type { RepositoryData } from '@dd/core/types';
 import vm from 'vm';
 
-import { CatalogueBuilder, getPageIds } from './catalogue';
+import { CatalogueBuilder, getPageIds, withGit } from './catalogue';
 import { flattenRoutes, joinRoutePath } from './routes';
 import type { ModuleRoute } from './routes';
 import { getReactRuntimeSnippet } from './runtime';
@@ -276,6 +277,15 @@ describe('React routes: catalogue', () => {
             { path: '/gone', chain: [ids.RootLayout], unresolved: true },
         ]);
         expect(getPageIds(catalogue)).toEqual([ids.HomePage, ids.FeedPage]);
+    });
+
+    test('git data is added to the catalogue, outside the build ID', () => {
+        const { catalogue } = buildCatalogue(ROUTER);
+        const git = { remote: 'https://github.com/acme/app', hash: 'a'.repeat(40) };
+        const withData = withGit(catalogue, git as RepositoryData);
+        expect(withData.git).toEqual({ repository_url: git.remote, hash: git.hash });
+        expect(withData.build_id).toBe(catalogue.build_id);
+        expect(withGit(catalogue, undefined)).not.toHaveProperty('git');
     });
 
     test('routes are part of the build ID', () => {

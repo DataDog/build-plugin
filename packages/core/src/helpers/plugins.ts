@@ -193,7 +193,13 @@ export const shouldGetGitInfo = (options: Options): boolean => {
         !!options.auth?.apiKey &&
         !!options.metadata?.service &&
         !!options.metadata?.version;
+    // The React component catalogue records the repository and commit it was built from.
+    const reactOptions = options.rum?.react;
+    const gitEnabledFromReact = !!reactOptions && reactOptions.enable !== false;
     // If we have the 'enableGit' configuration at the root, use it and default to `true`.
     const gitEnabledFromRoot = options.enableGit ?? true;
-    return (gitEnabledFromSourcemaps || gitEnabledFromLiveDebugger) && gitEnabledFromRoot;
+    return (
+        (gitEnabledFromSourcemaps || gitEnabledFromLiveDebugger || gitEnabledFromReact) &&
+        gitEnabledFromRoot
+    );
 };

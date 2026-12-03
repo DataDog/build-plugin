@@ -10,7 +10,7 @@ import type { SourceMapInput } from '@jridgewell/trace-mapping';
 import fs from 'fs';
 import path from 'path';
 
-import { CatalogueBuilder, getPageIds } from './catalogue';
+import { CatalogueBuilder, getPageIds, withGit } from './catalogue';
 import type { ModuleRoutes } from './catalogue';
 import { PLUGIN_NAME, RESOLVED_RUNTIME_MODULE_ID, RUNTIME_MODULE_ID } from './constants';
 import { buildRanges } from './ranges';
@@ -94,7 +94,9 @@ export const getReactPlugin = (options: ReactOptionsWithDefaults, context: Globa
             },
         },
         async writeBundle() {
-            const final = getCatalogue();
+            // The git plugin collects git data while the build runs.
+            await context.gitReady;
+            const final = withGit(getCatalogue(), context.git);
             for (const id of builder.findCollisions()) {
                 log.error(`React component ID collision on ${id}`);
             }
