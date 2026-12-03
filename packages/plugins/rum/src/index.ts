@@ -80,7 +80,8 @@ export const getPlugins: GetPlugins = ({ options, context }) => {
 
     if (validatedOptions.react) {
         const react = getReactPlugin(validatedOptions.react, context);
-        // Top of every chunk, so the stamps' runtime exists before any component module runs.
+        // Top of every chunk that loads with the page, so the runtime exists before react-dom and
+        // the first component module evaluate.
         context.inject({
             type: 'code',
             position: InjectPosition.BEFORE,

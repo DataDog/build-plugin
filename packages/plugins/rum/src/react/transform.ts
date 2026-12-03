@@ -10,6 +10,7 @@ import {
     REACT_RUNTIME_GLOBAL,
     REACT_RUNTIME_VERSION,
     RUNTIME_ALIAS,
+    RUNTIME_MODULE_ID,
     STAMP_FLAG_LIBRARY,
 } from './constants';
 import { computeSymbolId, getSymbolKey } from './ids';
@@ -85,6 +86,15 @@ const ASYNC_RX = /\basync\b/;
 // Stands in for `$dd_rc` when the runtime snippet didn't run, or when the page's runtime is older.
 const NOOP_RUNTIME =
     '{s:function(t){return t},r:function(){return 0},i:function(){return 0},h:function(){},o:function(){},u:function(k,v){return v},x:function(){},k:function(){},j:function(){return 0},q:function(o){return o}}';
+const PAGE_RUNTIME = `globalThis.${REACT_RUNTIME_GLOBAL}`;
+const RUNTIME_OR_NOOP = `${PAGE_RUNTIME}&&${PAGE_RUNTIME}.v>=${REACT_RUNTIME_VERSION}?${PAGE_RUNTIME}:${NOOP_RUNTIME}`;
+
+/**
+ * The runtime module that instrumented ES modules import their alias from. Bundlers evaluate it
+ * once, before the first module that imports it. The runtime snippet runs earlier, at the top of
+ * the chunks that load with the page, so the module sees the page's runtime when it is there.
+ */
+export const getRuntimeModuleCode = () => `export default ${RUNTIME_OR_NOOP};\n`;
 
 /**
  * Find the components, custom hooks and contexts of a module, stamp each with its stable ID, and
@@ -122,11 +132,12 @@ export function transformModule(input: TransformInput): TransformOutput | undefi
     const prologueAt = ast.program.directives.length
         ? ast.program.directives[ast.program.directives.length - 1].end!
         : 0;
-    const pageRuntime = `globalThis.${REACT_RUNTIME_GLOBAL}`;
-    s.prependLeft(
-        prologueAt,
-        `${prologueAt ? '\n' : ''}var ${RUNTIME_ALIAS}=${pageRuntime}&&${pageRuntime}.v>=${REACT_RUNTIME_VERSION}?${pageRuntime}:${NOOP_RUNTIME};\n`,
-    );
+    // CommonJS modules can't import, so they keep their own fallback.
+    const alias =
+        ast.program.sourceType === 'module'
+            ? `import ${RUNTIME_ALIAS} from ${JSON.stringify(RUNTIME_MODULE_ID)};`
+            : `var ${RUNTIME_ALIAS}=${RUNTIME_OR_NOOP};`;
+    s.prependLeft(prologueAt, `${prologueAt ? '\n' : ''}${alias}\n`);
     for (const site of detector.sites) {
         if (site.kind === 'wrap') {
             s.prependLeft(site.start, `${RUNTIME_ALIAS}.s(`);

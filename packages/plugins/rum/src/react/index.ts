@@ -3,7 +3,7 @@
 // Copyright 2019-Present Datadog, Inc.
 
 import { getDDEnvValue } from '@dd/core/helpers/env';
-import type { GlobalContext, PluginOptions } from '@dd/core/types';
+import type { ChunkInfo, GlobalContext, PluginOptions } from '@dd/core/types';
 import { getFunctionIdPath, getRepositoryRoot, stripQuery } from '@dd/live-debugger-plugin/paths';
 import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping';
 import type { SourceMapInput } from '@jridgewell/trace-mapping';
@@ -11,9 +11,9 @@ import fs from 'fs';
 import path from 'path';
 
 import { CatalogueBuilder } from './catalogue';
-import { PLUGIN_NAME } from './constants';
+import { PLUGIN_NAME, RESOLVED_RUNTIME_MODULE_ID, RUNTIME_MODULE_ID } from './constants';
 import { getReactRuntimeSnippet } from './runtime';
-import { transformModule } from './transform';
+import { getRuntimeModuleCode, transformModule } from './transform';
 import type { PositionMapper } from './transform';
 import type { Catalogue, ReactOptionsWithDefaults } from './types';
 import { uploadCatalogue } from './upload';
@@ -42,6 +42,12 @@ export const getReactPlugin = (options: ReactOptionsWithDefaults, context: Globa
         name: PLUGIN_NAME,
         // After TypeScript, JSX and the React Compiler, like the Live Debugger transform.
         enforce: 'post',
+        resolveId(id) {
+            return id === RUNTIME_MODULE_ID ? RESOLVED_RUNTIME_MODULE_ID : null;
+        },
+        load(id) {
+            return id === RESOLVED_RUNTIME_MODULE_ID ? getRuntimeModuleCode() : null;
+        },
         transform: {
             filter: { id: { include: options.include, exclude: options.exclude } },
             handler(code, id) {
@@ -99,8 +105,10 @@ export const getReactPlugin = (options: ReactOptionsWithDefaults, context: Globa
 
     return {
         plugin,
-        // Per-chunk banner: evaluated when chunks are rendered, after every module is transformed.
-        getRuntimeSnippet: (_chunk: unknown) => getReactRuntimeSnippet(getCatalogue().build_id),
+        // Evaluated when chunks are rendered, after every module is transformed. Chunks that load
+        // after the page (lazy routes, the SDK's lazy chunks) find the runtime already defined.
+        getRuntimeSnippet: (chunk?: ChunkInfo) =>
+            chunk?.isInitial === false ? '' : getReactRuntimeSnippet(getCatalogue().build_id),
     };
 };
 

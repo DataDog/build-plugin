@@ -13,6 +13,33 @@ export type Owner = { kind: 'component' | 'class' | 'hook'; id: string };
 
 export type InstrumentOptions = { asyncContext: boolean };
 
+// Where a node runs: `pushes` when the innermost enclosing function pushes the owner's context
+// while it runs, so a callback that runs synchronously in it needs no push of its own.
+type Scope = { owner?: Owner; pushes: boolean; setters: Set<string> };
+
+const NO_SCOPE: Scope = { pushes: false, setters: new Set() };
+
+// Array (and Map, Set, typed array) methods that call their callback before they return.
+const ARRAY_CALLBACK_METHODS = new Set([
+    'every',
+    'filter',
+    'find',
+    'findIndex',
+    'findLast',
+    'findLastIndex',
+    'flatMap',
+    'forEach',
+    'map',
+    'reduce',
+    'reduceRight',
+    'some',
+    'sort',
+    'toSorted',
+]);
+// Zustand-style store hooks and react-redux `useSelector`: selectors run during render, or in the
+// store's change check, where React catches what they throw and renders again.
+const STORE_HOOK_RX = /^use[A-Z0-9]\w*(Store|Selector)$|^use(Store|Selector)$/;
+
 const QUERY_HOOKS = new Set([
     'useQuery',
     'useSuspenseQuery',
@@ -28,6 +55,8 @@ const QUERY_HOOKS = new Set([
  * - every function created inside a component or hook pushes that context when it runs, so
  *   effects, handlers, timers and promise callbacks run in their component's context;
  * - async functions pop the context before each `await` and push it again on resume.
+ * Callbacks that run synchronously while the context they would push is already pushed are left
+ * as they are (see `markSyncCallbacks`).
  * Bodies are wrapped in try/catch/finally: `finally` pops the context, `catch` tags the error
  * object with it.
  *
@@ -61,23 +90,47 @@ export class Instrumenter {
         this.options = options;
     }
 
+    // Functions that the call they are passed to runs before returning, or that React runs while
+    // rendering their owner. Collected as call expressions are walked.
+    private readonly syncCallbacks = new Set<t.Node>();
+
     instrument(program: t.Program) {
-        this.walk(program, undefined);
+        this.walk(program, NO_SCOPE);
     }
 
-    private walk(node: t.Node, owner: Owner | undefined) {
+    private walk(node: t.Node, scope: Scope) {
         const { t } = this;
+        const { owner } = scope;
         if (t.isFunction(node)) {
             const own = this.owners.get(node);
             if (own && own.kind !== 'class') {
                 // Default parameter values can't see the body's `$dd_c`.
-                node.params.forEach((param) => this.walk(param, owner));
-                this.walk(node.body, own);
+                this.walkFunction(
+                    node,
+                    { ...scope, pushes: false },
+                    {
+                        owner: own,
+                        // A hook body reads the component context without pushing it with the hook ID.
+                        pushes: own.kind === 'component',
+                        setters: own.kind === 'component' ? this.collectSetters(node) : new Set(),
+                    },
+                );
                 this.instrumentOwner(node, own);
                 return;
             }
-            this.forEachChild(node, (child) => this.walk(child, owner));
-            if (owner && this.isInstrumentable(node)) {
+            const isSyncCallback = this.syncCallbacks.has(node) && !node.async && !node.generator;
+            if (owner && scope.pushes && isSyncCallback) {
+                this.walkFunction(node, scope, scope);
+                return;
+            }
+            const instrumented = !!owner && this.isInstrumentable(node);
+            // Parameter defaults run before the body's push.
+            this.walkFunction(
+                node,
+                { ...scope, pushes: false },
+                { ...scope, pushes: instrumented },
+            );
+            if (instrumented) {
                 this.instrumentInner(node, owner);
             } else if (
                 !owner &&
@@ -89,11 +142,149 @@ export class Instrumenter {
             }
             return;
         }
-        const childOwner = t.isClass(node) ? this.owners.get(node) ?? owner : owner;
-        this.forEachChild(node, (child) => this.walk(child, childOwner));
+        if (owner && t.isCallExpression(node)) {
+            this.markSyncCallbacks(node, scope);
+        }
+        const childScope = t.isClass(node)
+            ? { owner: this.owners.get(node) ?? owner, pushes: false, setters: new Set<string>() }
+            : scope;
+        this.forEachChild(node, (child) => this.walk(child, childScope));
         if (owner && owner.kind !== 'class' && t.isCallExpression(node)) {
             this.wrapQueryOptions(node, owner);
         }
+    }
+
+    private walkFunction(fn: t.Function, paramScope: Scope, bodyScope: Scope) {
+        for (const key of this.t.VISITOR_KEYS[fn.type] ?? []) {
+            const child = (fn as unknown as Record<string, unknown>)[key];
+            const childScope = key === 'body' ? bodyScope : paramScope;
+            for (const item of Array.isArray(child) ? child : [child]) {
+                if (typeof item === 'object' && item !== null && typeof item.type === 'string') {
+                    this.walk(item as t.Node, childScope);
+                }
+            }
+        }
+    }
+
+    /**
+     * Callbacks that run before their call returns, or during their owner component's render,
+     * so the context active when they run is the one they would push:
+     * - array iteration callbacks (`items.map(fn)`, `Array.from(items, fn)`);
+     * - `useMemo` factories, `useState` and `useReducer` initialisers and inline reducers;
+     * - functional updates of a state setter destructured in the same component
+     *   (`setOpen((open) => !open)`): React runs them in the setter call or while rendering the
+     *   component;
+     * - store selectors (`useStore((state) => state.items)`).
+     * An error they throw is tagged by the enclosing function, with the same context. They're
+     * still wrapped where the enclosing function doesn't push (a hook body, a class field).
+     */
+    private markSyncCallbacks(call: t.CallExpression, scope: Scope) {
+        const { t } = this;
+        const { callee } = call;
+        const args = call.arguments;
+        const name = this.getCalleeName(callee);
+        const mark = (...indices: number[]) => {
+            for (const index of indices) {
+                const arg = args[index];
+                if (arg && (t.isArrowFunctionExpression(arg) || t.isFunctionExpression(arg))) {
+                    this.syncCallbacks.add(arg);
+                }
+            }
+        };
+        if (!name) {
+            return;
+        }
+        if (t.isMemberExpression(callee) && ARRAY_CALLBACK_METHODS.has(name)) {
+            mark(0);
+        } else if (
+            name === 'from' &&
+            t.isMemberExpression(callee) &&
+            t.isIdentifier(callee.object, { name: 'Array' })
+        ) {
+            mark(1);
+        } else if (name === 'useMemo' || name === 'useState') {
+            mark(0);
+        } else if (name === 'useReducer') {
+            mark(0, 2);
+        } else if (STORE_HOOK_RX.test(name)) {
+            mark(...args.map((_arg, index) => index));
+        } else if (t.isIdentifier(callee) && scope.setters.has(callee.name)) {
+            mark(0);
+        }
+    }
+
+    // `const [value, setValue] = useState()` and `useReducer()` setters declared in the
+    // component's own body, minus names bound more than once in it, which could be shadowed.
+    private collectSetters(fn: t.Function): Set<string> {
+        const { t } = this;
+        const setters = new Set<string>();
+        const bindings = new Map<string, number>();
+        const countBinding = (id: t.Node | null | undefined) => {
+            if (t.isIdentifier(id)) {
+                bindings.set(id.name, (bindings.get(id.name) ?? 0) + 1);
+            }
+        };
+        const visit = (node: t.Node, isOwnBody: boolean) => {
+            if (t.isFunction(node)) {
+                node.params.forEach((param) => this.forEachPatternName(param, countBinding));
+                if (t.isFunctionDeclaration(node) || t.isFunctionExpression(node)) {
+                    countBinding(node.id);
+                }
+            }
+            if (t.isVariableDeclarator(node)) {
+                this.forEachPatternName(node.id, countBinding);
+                const init = node.init;
+                const hook = init && t.isCallExpression(init) && this.getCalleeName(init.callee);
+                if (
+                    isOwnBody &&
+                    (hook === 'useState' || hook === 'useReducer') &&
+                    t.isArrayPattern(node.id) &&
+                    t.isIdentifier(node.id.elements[1])
+                ) {
+                    setters.add(node.id.elements[1].name);
+                }
+            }
+            this.forEachChild(node, (child) => visit(child, isOwnBody && !t.isFunction(child)));
+        };
+        visit(fn.body, true);
+        return new Set([...setters].filter((name) => bindings.get(name) === 1));
+    }
+
+    private forEachPatternName(pattern: t.Node, callback: (id: t.Identifier) => void) {
+        const { t } = this;
+        if (t.isIdentifier(pattern)) {
+            callback(pattern);
+        } else if (t.isArrayPattern(pattern)) {
+            pattern.elements.forEach(
+                (element) => element && this.forEachPatternName(element, callback),
+            );
+        } else if (t.isObjectPattern(pattern)) {
+            pattern.properties.forEach((property) =>
+                this.forEachPatternName(
+                    t.isRestElement(property) ? property : property.value,
+                    callback,
+                ),
+            );
+        } else if (t.isRestElement(pattern)) {
+            this.forEachPatternName(pattern.argument, callback);
+        } else if (t.isAssignmentPattern(pattern)) {
+            this.forEachPatternName(pattern.left, callback);
+        }
+    }
+
+    private getCalleeName(callee: t.Node): string | undefined {
+        const { t } = this;
+        if (t.isIdentifier(callee)) {
+            return callee.name;
+        }
+        if (t.isMemberExpression(callee) && !callee.computed && t.isIdentifier(callee.property)) {
+            return callee.property.name;
+        }
+        // `(0, _react.useState)(...)`, as emitted by some CJS interop transforms.
+        if (t.isSequenceExpression(callee)) {
+            return this.getCalleeName(callee.expressions[callee.expressions.length - 1]);
+        }
+        return undefined;
     }
 
     // `useQuery(options)` becomes `useQuery($dd_m.q(options, $dd_c))`: the runtime wraps the

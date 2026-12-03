@@ -5,8 +5,9 @@
 import { parse } from '@babel/parser';
 import vm from 'vm';
 
+import { RUNTIME_MODULE_ID } from './constants';
 import { getReactRuntimeSnippet } from './runtime';
-import { transformModule } from './transform';
+import { getRuntimeModuleCode, transformModule } from './transform';
 
 type Context = { c: string; hk?: string; a?: number } | undefined;
 type Runtime = { current: () => Context; tag: (error: unknown) => Context };
@@ -206,6 +207,161 @@ describe('React transform: attribution prologues', () => {
         expect((sandbox.rendered as { props: { onSelect: () => number } }).props.onSelect()).toBe(
             1,
         );
+    });
+});
+
+describe('React transform: synchronous callbacks', () => {
+    // Stand-ins for React's hooks, declared so that the transform doesn't take them for custom hooks.
+    const HOOKS_PRELUDE = `${PRELUDE}
+        var seen = [];
+        function probe() { seen.push(globalThis.$dd_rc.current()); }
+        var react = {
+            useMemo: function (factory) { return factory(); },
+            useCallback: function (callback) { return callback; },
+            useState: function (initial) {
+                var state = { value: typeof initial === 'function' ? initial() : initial };
+                return [state.value, function (next) {
+                    state.value = typeof next === 'function' ? next(state.value) : next;
+                }];
+            },
+        };
+        var useMemo = react.useMemo, useCallback = react.useCallback, useState = react.useState;
+    `;
+    const countWrapped = (code: string) => code.split('$dd_m.i(').length - 1;
+
+    test('callbacks that run while their component context is pushed are not wrapped', () => {
+        const { sandbox, code, idOf } = run(`${HOOKS_PRELUDE}
+            function List({ items }) {
+                const [open, setOpen] = useState(() => { probe(); return false; });
+                const total = useMemo(() => items.reduce((sum, item) => sum + item, 0), [items]);
+                useEffect(() => { items.forEach(() => probe()); });
+                globalThis.toggle = useCallback(() => setOpen((value) => { probe(); return !value; }));
+                return jsx('ul', {
+                    total: total,
+                    children: items.filter((item) => item > 1).map((item) => jsx('li', { onClick: () => item })),
+                });
+            }
+            globalThis.rendered = List({ items: [1, 2, 3] });
+        `);
+        // The effect, the useCallback callback and the onClick handler.
+        expect(countWrapped(code)).toBe(3);
+        (sandbox.effects as Array<() => void>)[0]();
+        (sandbox.toggle as () => void)();
+        const context = { c: idOf('List'), hk: undefined, a: undefined };
+        // The initialiser, the effect's forEach callback (×3) and the updater.
+        expect(sandbox.seen).toEqual([context, context, context, context, context]);
+        expect((sandbox.rendered as { props: { total: number } }).props.total).toBe(6);
+    });
+
+    test('an error thrown in an unwrapped callback is tagged with the enclosing context', () => {
+        const { sandbox, runtime, idOf } = run(`${HOOKS_PRELUDE}
+            function Exporter({ rows }) {
+                globalThis.onExport = () => rows.map((row) => { throw new Error(row); });
+                return jsx('button', {});
+            }
+            Exporter({ rows: ['a'] });
+        `);
+        let error: unknown;
+        try {
+            (sandbox.onExport as () => void)();
+        } catch (caught) {
+            error = caught;
+        }
+        expect(runtime.tag(error)?.c).toBe(idOf('Exporter'));
+    });
+
+    test('callbacks stay wrapped where nothing pushes their context', () => {
+        const { sandbox, code, idOf } = run(`${HOOKS_PRELUDE}
+            function useTotals(items) {
+                // A hook body doesn't push: the factory pushes the context with the hook ID.
+                return useMemo(() => { probe(); return items.length; }, [items]);
+            }
+            function Totals({ items }) {
+                useTotals(items);
+                // Async callbacks run past their call, and so do generators.
+                globalThis.loads = items.map(async (item) => { await Promise.resolve(); probe(); });
+                items.map(function* () { yield 1; });
+                return jsx('div', {});
+            }
+            Totals({ items: [1] });
+        `);
+        expect(countWrapped(code)).toBe(3);
+        expect(sandbox.seen).toEqual([{ c: idOf('Totals'), hk: idOf('useTotals'), a: undefined }]);
+        return Promise.all(sandbox.loads as Array<Promise<void>>).then(() => {
+            expect((sandbox.seen as unknown[])[1]).toEqual({
+                c: idOf('Totals'),
+                hk: undefined,
+                a: undefined,
+            });
+        });
+    });
+
+    test('functional updates stay wrapped when the setter may not be the state setter', () => {
+        const { code } = run(`${HOOKS_PRELUDE}
+            function Form() {
+                const [value, setValue] = useState('');
+                globalThis.save = (setValue) => setValue((previous) => previous);
+                return jsx('form', { value: value });
+            }
+            class Counter extends Component {
+                render() {
+                    this.setState((state) => state);
+                    return jsx('div', {});
+                }
+            }
+            function Component() {}
+            Form();
+        `);
+        // \`save\`, its updater, the class render method and its updater.
+        expect(countWrapped(code)).toBe(4);
+    });
+
+    test('store selectors are not wrapped', () => {
+        const { code } = run(`${HOOKS_PRELUDE}
+            function useAvatarStore(selector) { return selector({ status: 'idle' }); }
+            function Status() {
+                const status = useAvatarStore((state) => state.status);
+                return jsx('span', { children: status });
+            }
+            Status();
+        `);
+        expect(countWrapped(code)).toBe(0);
+    });
+});
+
+describe('React transform: runtime module', () => {
+    const evaluateRuntimeModule = (pageRuntime: unknown) => {
+        const sandbox: Record<string, unknown> = { $dd_rc: pageRuntime };
+        sandbox.globalThis = sandbox;
+        vm.createContext(sandbox);
+        return vm.runInContext(
+            `(${getRuntimeModuleCode().replace('export default ', '').replace(/;\s*$/, '')})`,
+            sandbox,
+        ) as Record<string, (...args: unknown[]) => unknown>;
+    };
+
+    test('ES modules import their runtime alias from the runtime module', () => {
+        const result = transformModule({
+            code: `import { jsx } from 'react/jsx-runtime';\nexport function App() { return jsx('div', {}); }`,
+            modulePath: 'src/App.jsx',
+            absolutePath: '/repo/src/App.jsx',
+            namespace: 'test',
+        })!;
+        expect(
+            result.code.startsWith(`import $dd_m from ${JSON.stringify(RUNTIME_MODULE_ID)};`),
+        ).toBe(true);
+        expect(result.code).not.toContain('globalThis.$dd_rc');
+    });
+
+    test('the runtime module exports the page runtime, or a no-op one when it is missing or older', () => {
+        const pageRuntime = { v: 4, s: () => 'stamped' };
+        expect(evaluateRuntimeModule(pageRuntime)).toBe(pageRuntime);
+        for (const runtime of [undefined, { v: 3, s: () => 'stamped' }]) {
+            const noop = evaluateRuntimeModule(runtime);
+            const target = {};
+            expect(noop.s(target, 'id')).toBe(target);
+            expect(noop.r('id')).toBe(0);
+        }
     });
 });
 

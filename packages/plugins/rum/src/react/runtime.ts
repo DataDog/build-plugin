@@ -5,9 +5,11 @@
 import { REACT_BUILD_GLOBAL, REACT_RUNTIME_GLOBAL, REACT_RUNTIME_VERSION } from './constants';
 
 /**
- * The snippet injected at the top of every chunk. It defines the runtime the transformed code
- * calls, and registers the build in `__DD_REACT__`, which `@datadog/browser-rum-react` reads.
- * Idempotent: the first chunk to run defines the runtime, later chunks only register their build.
+ * The snippet injected at the top of the chunks that load with the page: the entries and the
+ * chunks they import statically, so one of them runs before react-dom and before the runtime
+ * module. It defines the runtime the transformed code calls, and registers the build in
+ * `__DD_REACT__`, which `@datadog/browser-rum-react` reads. Idempotent: the first chunk to run
+ * defines the runtime, later chunks only register their build.
  *
  * Runtime contract (`$dd_rc`):
  * - `s(target, id, flags)` stamps a component, hook or context with its ID and returns it;

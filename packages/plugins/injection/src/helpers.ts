@@ -65,6 +65,35 @@ export function hasChunkInjection(contentsToInject: ContentToInject[]) {
     return contentsToInject.some((content) => content.injectIntoAllChunks);
 }
 
+type ChunkGraphNode = { fileName: string; isEntry: boolean; imports: string[] };
+
+// Whether an entry chunk imports `chunk` statically, directly or through other chunks, so it loads
+// with the page. `chunks` is keyed by file name, like Rollup's `renderChunk` meta.
+export const isInitialChunk = (
+    chunk: ChunkGraphNode,
+    chunks: Record<string, ChunkGraphNode>,
+): boolean => {
+    if (chunk.isEntry) {
+        return true;
+    }
+    const seen = new Set<string>();
+    const pending = Object.values(chunks).filter((candidate) => candidate.isEntry);
+    while (pending.length > 0) {
+        const current = pending.pop()!;
+        for (const imported of current.imports) {
+            if (imported === chunk.fileName) {
+                return true;
+            }
+            const next = chunks[imported];
+            if (next && !seen.has(imported)) {
+                seen.add(imported);
+                pending.push(next);
+            }
+        }
+    }
+    return false;
+};
+
 export const getContentToInject = (
     contentToInject: ContentToInject[],
     position: InjectPosition,
