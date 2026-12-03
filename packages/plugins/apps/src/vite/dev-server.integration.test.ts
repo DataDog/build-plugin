@@ -584,6 +584,10 @@ describe('Dev Server Middleware — real end-to-end local execution', () => {
         const rawBody = res.getBody();
         const body = JSON.parse(rawBody);
         expect(body.allowedConnectionIds).toEqual([LABEL_FALLBACK_CONNECTION_ID, 'conn-1']);
+        expect(body.connectionLabels).toEqual(['slack']);
+        expect(body.connectionLabelFallbacks).toEqual([
+            { label: 'slack', fallbackConnectionId: LABEL_FALLBACK_CONNECTION_ID },
+        ]);
         expect(body.code).toContain('conn-1');
     }, 30000);
 

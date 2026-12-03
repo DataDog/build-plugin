@@ -746,7 +746,7 @@ function acceptsJson(req: IncomingMessage): boolean {
 
 /**
  * Handle POST /__dd/debugBundle — returns the bundled script, as plain text by default or as
- * `{ code, allowedConnectionIds }` when the Accept header lists `application/json` without q=0.
+ * `DebugBundleResponse` JSON when the Accept header lists `application/json` without q=0.
  */
 async function handleDebugBundle(
     req: IncomingMessage,
@@ -761,6 +761,7 @@ async function handleDebugBundle(
             const body: DebugBundleResponse = {
                 code,
                 allowedConnectionIds: func.allowedConnectionIds,
+                ...toConnectionLabelFields(func.connectionLabels),
             };
             sendJson(res, 200, body);
             return;

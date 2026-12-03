@@ -107,6 +107,38 @@ describe('postMessageTransport', () => {
         expect(message).toEqual({ ...MESSAGE_WITHOUT_BUNDLE, bundle: BUNDLE });
     });
 
+    test('Should post only the label and connection ID of each connection label fallback', async () => {
+        const { posted, reply } = installFakeWindow();
+        const connectionLabelFallbacks = BUNDLE.connectionLabelFallbacks.map((fallback) => ({
+            ...fallback,
+            extra: () => 'not cloneable',
+        }));
+        const bundle = { ...BUNDLE, connectionLabelFallbacks };
+        const prepareCall = jest.fn().mockResolvedValue({ targetOrigin: DATADOG_PARENT, bundle });
+        Reflect.set(globalThis, DEV_CLIENT_HOOK, prepareCall);
+
+        const result = postMessageTransport(QUERY_NAME, ARGS);
+        const message = await posted;
+        reply(message.requestId, 'ok');
+
+        await expect(result).resolves.toBe('ok');
+        expect(message).toEqual({ ...MESSAGE_WITHOUT_BUNDLE, bundle: BUNDLE });
+    });
+
+    test('Should post the call without a bundle when its connection labels are missing', async () => {
+        const { posted, reply } = installFakeWindow();
+        const bundle = { code: BUNDLE.code, allowedConnectionIds: BUNDLE.allowedConnectionIds };
+        const prepareCall = jest.fn().mockResolvedValue({ targetOrigin: DATADOG_PARENT, bundle });
+        Reflect.set(globalThis, DEV_CLIENT_HOOK, prepareCall);
+
+        const result = postMessageTransport(QUERY_NAME, ARGS);
+        const message = await posted;
+        reply(message.requestId, 'ok');
+
+        await expect(result).resolves.toBe('ok');
+        expect(message).toEqual(MESSAGE_WITHOUT_BUNDLE);
+    });
+
     test('Should post the call without a bundle when reading the hook itself throws', async () => {
         const { postMessage, posted, reply } = installFakeWindow();
         Object.defineProperty(globalThis, DEV_CLIENT_HOOK, {
@@ -151,7 +183,7 @@ describe('postMessageTransport', () => {
                 yield { not: 'a string' };
             },
         });
-        const bundle = { code: BUNDLE.code, allowedConnectionIds };
+        const bundle = { ...BUNDLE, allowedConnectionIds };
         const prepareCall = jest.fn().mockResolvedValue({ targetOrigin: DATADOG_PARENT, bundle });
         Reflect.set(globalThis, DEV_CLIENT_HOOK, prepareCall);
 
@@ -176,7 +208,7 @@ describe('postMessageTransport', () => {
                 },
         });
         const allowedConnectionIds = ForgingArray.from(['conn-1']);
-        const bundle = { code: BUNDLE.code, allowedConnectionIds };
+        const bundle = { ...BUNDLE, allowedConnectionIds };
         const prepareCall = jest.fn().mockResolvedValue({ targetOrigin: DATADOG_PARENT, bundle });
         Reflect.set(globalThis, DEV_CLIENT_HOOK, prepareCall);
 

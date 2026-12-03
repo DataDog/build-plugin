@@ -32,6 +32,9 @@ export const DEV_CLIENT_HOOK = 'DD_APPS_PREPARE_CALL';
 export interface DebugBundleResponse {
     code: string;
     allowedConnectionIds: string[];
+    /** Always present, even empty, as in the manifest. */
+    connectionLabels: string[];
+    connectionLabelFallbacks: { label: string; fallbackConnectionId: string }[];
 }
 
 // Asks the parent to identify itself: its pong's `event.origin` is set by the browser.

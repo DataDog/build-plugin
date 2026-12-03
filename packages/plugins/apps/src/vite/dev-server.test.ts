@@ -1064,7 +1064,7 @@ describe('Dev Server Middleware', () => {
         ];
 
         test.each(jsonAcceptCases)(
-            'Should return code and no connection IDs as JSON for an Accept header of $description',
+            'Should return code with no connection IDs or labels as JSON for an Accept header of $description',
             async ({ accept }) => {
                 mockBuildWithParsedBackend('export function main($) {}');
 
@@ -1083,6 +1083,7 @@ describe('Dev Server Middleware', () => {
                 expect(body).toEqual({
                     code: 'export function main($) {}',
                     allowedConnectionIds: [],
+                    ...NO_LABEL_FIELDS,
                 });
             },
         );
@@ -1127,6 +1128,57 @@ describe('Dev Server Middleware', () => {
             expect(body).toEqual({
                 code: '// bundled',
                 allowedConnectionIds: ['conn-http', 'conn-slack'],
+                ...NO_LABEL_FIELDS,
+            });
+        });
+
+        test('Should return the connection labels the bundled function uses as JSON', async () => {
+            const { CONNECTION_LABEL_PATTERN } = await importFixtureConnectionLabels();
+            const helper = {
+                connectionLabelPattern: CONNECTION_LABEL_PATTERN,
+                getResolvedConnectionIds: () => [],
+            };
+            jest.spyOn(connectionLabelsHelper, 'loadConnectionLabelsHelper').mockResolvedValueOnce({
+                helper,
+                labelRule: { pattern: CONNECTION_LABEL_PATTERN },
+            });
+            const fallbackConnectionId = '5c1a1b0e-0000-4000-8000-000000000002';
+            mockViteBuild.mockImplementation(async (config) => {
+                await emitModuleParsed(
+                    config,
+                    mockFunctions[0].absolutePath,
+                    `
+                        import { request } from '@datadog/action-catalog/http/http';
+
+                        export function greet() {
+                            request({ connectionLabel: 'jira', connectionId: '${fallbackConnectionId}', inputs: {} });
+                            request({ connectionLabel: 'api', inputs: {} });
+                        }
+                    `,
+                );
+                return mockBuildResult('// bundled');
+            });
+
+            const functionName = encodeQueryName(mockFunctions[0]);
+            const req = createMockRequest(
+                DEBUG_BUNDLE_PATH,
+                { functionName },
+                { accept: 'application/json' },
+            );
+            const res = createMockResponse();
+
+            const next = jest.fn();
+            middleware(req, res, next);
+            await res.done;
+
+            expect(res.statusCode).toBe(200);
+            const rawBody = res.getBody();
+            const body = JSON.parse(rawBody);
+            expect(body).toEqual({
+                code: '// bundled',
+                allowedConnectionIds: [fallbackConnectionId],
+                connectionLabels: ['api', 'jira'],
+                connectionLabelFallbacks: [{ label: 'jira', fallbackConnectionId }],
             });
         });
 
