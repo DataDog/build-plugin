@@ -171,7 +171,7 @@ const RESOLVE_EXTENSIONS = ['.tsx', '.ts', '.jsx', '.js', '.mjs', '.cjs'];
 
 // Resolves the import sources route components reference to module IDs, with the bundler's
 // resolver when the hook context has one (Rollup, Vite), else relative paths on disk.
-async function resolveRouteSources(
+export async function resolveRouteSources(
     ctx: unknown,
     routes: ModuleRoute[],
     importer: string,

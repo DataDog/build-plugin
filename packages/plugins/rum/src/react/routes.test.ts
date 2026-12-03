@@ -3,9 +3,13 @@
 // Copyright 2019-Present Datadog, Inc.
 
 import type { RepositoryData } from '@dd/core/types';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import vm from 'vm';
 
 import { CatalogueBuilder, getPageIds, withGit } from './catalogue';
+import { resolveRouteSources } from './index';
 import { flattenRoutes, joinRoutePath } from './routes';
 import type { ModuleRoute } from './routes';
 import { getReactRuntimeSnippet } from './runtime';
@@ -338,5 +342,45 @@ describe('React routes: paths', () => {
         ['/files', '*', '/files/*'],
     ])('joins %s and %s into %s', (parent, segment, expected) => {
         expect(joinRoutePath(parent, segment)).toBe(expected);
+    });
+});
+
+describe('React routes: import sources', () => {
+    const ROUTES: ModuleRoute[] = [
+        {
+            path: '/',
+            components: [{ source: './Root', imported: 'Root' }],
+            children: [
+                {
+                    index: true,
+                    components: [{ source: './pages', imported: 'Home' }],
+                    children: [],
+                },
+                { path: 'x', components: [{ source: '@app/x', imported: 'X' }], children: [] },
+            ],
+        },
+    ];
+
+    test('resolves relative sources on disk without a bundler resolver', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dd-react-routes-'));
+        fs.writeFileSync(path.join(dir, 'Root.tsx'), '');
+        fs.mkdirSync(path.join(dir, 'pages'));
+        fs.writeFileSync(path.join(dir, 'pages', 'index.ts'), '');
+        try {
+            const { sources } = await resolveRouteSources({}, ROUTES, path.join(dir, 'router.tsx'));
+            expect(Object.fromEntries(sources)).toEqual({
+                './Root': path.join(dir, 'Root.tsx'),
+                './pages': path.join(dir, 'pages', 'index.ts'),
+            });
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('uses the bundler resolver when the hook context has one', async () => {
+        const ctx = { resolve: jest.fn(async (source: string) => ({ id: `/resolved/${source}` })) };
+        const { sources } = await resolveRouteSources(ctx, ROUTES, '/repo/src/router.tsx');
+        expect(sources.get('@app/x')).toBe('/resolved/@app/x');
+        expect(ctx.resolve).toHaveBeenCalledWith('./Root', '/repo/src/router.tsx');
     });
 });
