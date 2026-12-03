@@ -5,12 +5,14 @@
 import { instrument } from '@datadog/js-instrumentation-wasm';
 import type { InstrumentationOptions } from '@datadog/js-instrumentation-wasm';
 import {
-    TransformWorkerPool,
+    WorkerStartupError,
+    WorkerTerminatedError,
+    acquireSharedWorkerPool,
     getTransformWorkerCount,
     resolveWorkerScript,
 } from '@dd/core/helpers/workerPool';
 import type { GlobalContext, PluginOptions } from '@dd/core/types';
-import type { NativeBuildContext } from 'unplugin';
+import type { NativeBuildContext, TransformResult } from 'unplugin';
 
 import { PLUGIN_NAME } from './constants';
 import { buildTransformOptions } from './transform';
@@ -52,23 +54,53 @@ export const getPrivacyPlugin = (
     );
     let dictionaryEntryCount = 0;
     let fileCount = 0;
+    let hasLoggedWorkerFallback = false;
 
     const workerCount = getTransformWorkerCount();
     const resolvedWorker =
         workerCount > 0 ? resolveWorkerScript(__dirname, WORKER_FILENAME, __filename) : undefined;
     const workerPool = resolvedWorker
-        ? new TransformWorkerPool<
+        ? acquireSharedWorkerPool<
               InstrumentationOptions,
               RumPrivacyWorkerTask,
               RumPrivacyWorkerResult
-          >({
-              workerScriptPath: resolvedWorker.workerScriptPath,
-              pnpPath: resolvedWorker.pnpPath,
-              issuerPath: __filename,
-              initData: transformOptions,
-              size: workerCount,
-          })
+          >(
+              `rum-privacy::${resolvedWorker.workerScriptPath}::${JSON.stringify(transformOptions)}::${workerCount}`,
+              {
+                  workerScriptPath: resolvedWorker.workerScriptPath,
+                  pnpPath: resolvedWorker.pnpPath,
+                  issuerPath: __filename,
+                  initData: transformOptions,
+                  size: workerCount,
+              },
+          )
         : undefined;
+
+    const runInline = (
+        id: string,
+        code: string,
+        rawMap: string | object | undefined,
+    ): TransformResult => {
+        try {
+            const map = serializeInputSourceMap(rawMap);
+            const result = instrument({ id, code, map }, transformOptions);
+            if (result.privacyDictionarySize === 0) {
+                return {
+                    // This should be the same as the result from js-instrumentation-wasm
+                    // returning the original code only to make it explicit for debugging purposes
+                    code,
+                };
+            }
+            dictionaryEntryCount += result.privacyDictionarySize;
+            fileCount++;
+            return result;
+        } catch (e) {
+            log.error(`Instrumentation Error: ${e}`, { forward: true });
+            return {
+                code,
+            };
+        }
+    };
 
     return {
         name: PLUGIN_NAME,
@@ -86,50 +118,44 @@ export const getPrivacyPlugin = (
             handler(code, id) {
                 const rawMap = getRawInputSourceMap(this.getNativeBuildContext?.());
 
-                if (workerPool) {
-                    return workerPool
-                        .run({ id, code, map: rawMap })
-                        .then((result) => {
-                            if (result.unchanged) {
-                                return { code };
-                            }
-                            dictionaryEntryCount += result.privacyDictionarySize;
-                            fileCount++;
-                            return {
-                                code: result.code,
-                                map: result.map,
-                            };
-                        })
-                        .catch((e) => {
-                            log.error(`Instrumentation Error: ${e}`, { forward: true });
-                            return { code };
-                        });
+                if (!workerPool || workerPool.isBroken) {
+                    return runInline(id, code, rawMap);
                 }
 
-                try {
-                    const map = serializeInputSourceMap(rawMap);
-                    const result = instrument({ id, code, map }, transformOptions);
-                    if (result.privacyDictionarySize === 0) {
+                return workerPool
+                    .run({ id, code, map: rawMap })
+                    .then((result) => {
+                        if (result.unchanged) {
+                            return { code };
+                        }
+                        dictionaryEntryCount += result.privacyDictionarySize;
+                        fileCount++;
                         return {
-                            // This should be the same as the result from js-instrumentation-wasm
-                            // returning the original code only to make it explicit for debugging purposes
-                            code,
+                            code: result.code,
+                            map: result.map,
                         };
-                    }
-                    dictionaryEntryCount += result.privacyDictionarySize;
-                    fileCount++;
-                    return result;
-                } catch (e) {
-                    log.error(`Instrumentation Error: ${e}`, { forward: true });
-                    return {
-                        code,
-                    };
-                }
+                    })
+                    .catch((e) => {
+                        if (e instanceof WorkerTerminatedError) {
+                            return { code };
+                        }
+                        if (e instanceof WorkerStartupError) {
+                            if (!hasLoggedWorkerFallback) {
+                                hasLoggedWorkerFallback = true;
+                                log.warn(
+                                    `RUM Privacy worker failed to start; falling back to inline transforms: ${e.message}`,
+                                );
+                            }
+                            return runInline(id, code, rawMap);
+                        }
+                        log.error(`Instrumentation Error: ${e}`, { forward: true });
+                        return { code };
+                    });
             },
         },
         buildEnd: async () => {
             if (workerPool) {
-                await workerPool.terminateAll();
+                await workerPool.release();
             }
             log.debug(
                 `Privacy dictionary will include ${dictionaryEntryCount} entries across ${fileCount} files`,
