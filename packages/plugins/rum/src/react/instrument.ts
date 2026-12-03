@@ -5,7 +5,16 @@
 import type * as t from '@babel/types';
 import type MagicStringType from 'magic-string';
 
-import { AWAIT_TEMP_VAR, CONTEXT_VAR, ERROR_VAR, RUNTIME_ALIAS, TOKEN_VAR } from './constants';
+import {
+    AWAIT_TEMP_VAR,
+    CONTEXT_VAR,
+    ERROR_VAR,
+    PROLOGUE_KIND_CLASS_RENDER,
+    PROLOGUE_KIND_LAYOUT_EFFECT,
+    PROLOGUE_KIND_PASSIVE_EFFECT,
+    RUNTIME_ALIAS,
+    TOKEN_VAR,
+} from './constants';
 
 type BabelTypesModule = typeof import('@babel/types');
 
@@ -40,6 +49,21 @@ const ARRAY_CALLBACK_METHODS = new Set([
 // store's change check, where React catches what they throw and renders again.
 const STORE_HOOK_RX = /^use[A-Z0-9]\w*(Store|Selector)$|^use(Store|Selector)$/;
 
+// Hooks whose first argument is an effect callback, timed by the runtime under its kind.
+const EFFECT_HOOKS = new Map([
+    ['useEffect', PROLOGUE_KIND_PASSIVE_EFFECT],
+    ['useLayoutEffect', PROLOGUE_KIND_LAYOUT_EFFECT],
+    ['useInsertionEffect', PROLOGUE_KIND_LAYOUT_EFFECT],
+    ['useIsomorphicLayoutEffect', PROLOGUE_KIND_LAYOUT_EFFECT],
+]);
+// Class component methods timed by the runtime: `render` as the body, the commit-phase
+// lifecycles as layout effects.
+const CLASS_METHOD_KINDS = new Map([
+    ['render', PROLOGUE_KIND_CLASS_RENDER],
+    ['componentDidMount', PROLOGUE_KIND_LAYOUT_EFFECT],
+    ['componentDidUpdate', PROLOGUE_KIND_LAYOUT_EFFECT],
+]);
+
 const QUERY_HOOKS = new Set([
     'useQuery',
     'useSuspenseQuery',
@@ -56,6 +80,8 @@ const QUERY_HOOKS = new Set([
  *   effects, handlers, timers and promise callbacks run in their component's context;
  * - async functions pop the context before each `await` and push it again on resume.
  * Callbacks that run synchronously while the context they would push is pushed stay unwrapped.
+ * Effect callbacks and class `render` methods pass a kind to their prologue, so the runtime can
+ * time them; an effect's cleanup is an ordinary inner function, not timed.
  * Bodies are wrapped in try/catch/finally: `finally` pops the context, `catch` tags the error
  * object with it.
  *
@@ -91,6 +117,8 @@ export class Instrumenter {
 
     // Callbacks that run synchronously in their owner's pushed context, marked at their call.
     private readonly syncCallbacks = new Set<t.Node>();
+    // Inline effect callbacks, by prologue kind, marked at their hook call.
+    private readonly effectKinds = new Map<t.Node, number>();
 
     instrument(program: t.Program) {
         this.walk(program, NO_SCOPE);
@@ -142,6 +170,7 @@ export class Instrumenter {
         }
         if (owner && t.isCallExpression(node)) {
             this.markSyncCallbacks(node, scope);
+            this.markEffectCallback(node);
         }
         const childScope = t.isClass(node)
             ? { owner: this.owners.get(node) ?? owner, pushes: false, setters: new Set<string>() }
@@ -200,6 +229,28 @@ export class Instrumenter {
         } else if (t.isIdentifier(callee) && scope.setters.has(callee.name)) {
             mark(0);
         }
+    }
+
+    private markEffectCallback(call: t.CallExpression) {
+        const { t } = this;
+        const name = this.getCalleeName(call.callee);
+        const kind = name ? EFFECT_HOOKS.get(name) : undefined;
+        const callback = call.arguments[0];
+        if (
+            kind &&
+            callback &&
+            (t.isArrowFunctionExpression(callback) || t.isFunctionExpression(callback))
+        ) {
+            this.effectKinds.set(callback, kind);
+        }
+    }
+
+    private getClassMethodKind(fn: t.Function, owner: Owner) {
+        const { t } = this;
+        if (owner.kind !== 'class' || !t.isClassMethod(fn) || fn.static || fn.computed) {
+            return undefined;
+        }
+        return t.isIdentifier(fn.key) ? CLASS_METHOD_KINDS.get(fn.key.name) : undefined;
     }
 
     // `const [value, setValue] = useState()` and `useReducer()` setters declared in the
@@ -319,9 +370,11 @@ export class Instrumenter {
     }
 
     private instrumentInner(fn: t.Function, owner: Owner) {
-        const push = this.getPushExpression(owner);
+        const kind = this.effectKinds.get(fn) ?? this.getClassMethodKind(fn, owner);
+        const push = this.getPushExpression(owner, kind);
         if (fn.async) {
-            this.rewriteAwaits(fn, push);
+            // Resuming after an `await` isn't a new run: only the first push carries the kind.
+            this.rewriteAwaits(fn, this.getPushExpression(owner));
             this.wrapBody(fn, `let ${TOKEN_VAR}=${push},${AWAIT_TEMP_VAR};`);
         } else {
             this.wrapBody(fn, `let ${TOKEN_VAR}=${push};`);
@@ -329,14 +382,12 @@ export class Instrumenter {
     }
 
     // Class component members push the class ID; other functions push the captured `$dd_c`.
-    private getPushExpression(owner: Owner) {
-        if (owner.kind === 'class') {
-            return `${RUNTIME_ALIAS}.i(${JSON.stringify(owner.id)})`;
-        }
-        if (owner.kind === 'hook') {
-            return `${RUNTIME_ALIAS}.i(${CONTEXT_VAR},${JSON.stringify(owner.id)})`;
-        }
-        return `${RUNTIME_ALIAS}.i(${CONTEXT_VAR})`;
+    // Components pass 0 as the hook ID before a kind.
+    private getPushExpression(owner: Owner, kind?: number) {
+        const context = owner.kind === 'class' ? JSON.stringify(owner.id) : CONTEXT_VAR;
+        const hookId = owner.kind === 'hook' ? JSON.stringify(owner.id) : undefined;
+        const args = kind ? [context, hookId ?? '0', kind] : hookId ? [context, hookId] : [context];
+        return `${RUNTIME_ALIAS}.i(${args.join(',')})`;
     }
 
     private isInstrumentable(fn: t.Function) {

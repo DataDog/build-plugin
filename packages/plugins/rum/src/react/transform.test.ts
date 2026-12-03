@@ -13,7 +13,10 @@ type Context = { c: string; hk?: string; a?: number } | undefined;
 type Runtime = { current: () => Context; tag: (error: unknown) => Context };
 
 // Transforms `code` and runs it with the injected runtime, returning the sandbox's globals.
-const run = (code: string, options: { asyncContext?: boolean } = {}) => {
+const run = (
+    code: string,
+    options: { asyncContext?: boolean; globals?: Record<string, unknown> } = {},
+) => {
     const result = transformModule({
         code,
         modulePath: 'src/App.jsx',
@@ -27,7 +30,7 @@ const run = (code: string, options: { asyncContext?: boolean } = {}) => {
     // The output must stay valid JavaScript.
     parse(result.code, { sourceType: 'unambiguous', plugins: ['jsx'] });
 
-    const sandbox: Record<string, unknown> = {};
+    const sandbox: Record<string, unknown> = { ...options.globals };
     sandbox.globalThis = sandbox;
     vm.createContext(sandbox);
     vm.runInContext(`(() => {${getReactRuntimeSnippet('build')}})()`, sandbox);
@@ -326,6 +329,102 @@ describe('React transform: synchronous callbacks', () => {
             Status();
         `);
         expect(countWrapped(code)).toBe(0);
+    });
+});
+
+describe('React transform: effect callbacks', () => {
+    const EFFECTS_PRELUDE = `${PRELUDE}
+        var React = {
+            useLayoutEffect: function (callback) { effects.push(callback); },
+            useInsertionEffect: function (callback) { effects.push(callback); },
+        };
+        var useLayoutEffect = React.useLayoutEffect;
+        function Component() {}
+    `;
+
+    test('effect callbacks pass their kind to the prologue: 1 passive, 2 layout or insertion', () => {
+        const { code, idOf } = run(`${EFFECTS_PRELUDE}
+            function onMount() {}
+            function useResize() {
+                useLayoutEffect(() => {});
+            }
+            function Page() {
+                useResize();
+                useEffect(() => () => {});
+                useLayoutEffect(function () {});
+                React.useInsertionEffect(() => {});
+                useEffect(onMount);
+                return jsx('div', {});
+            }
+        `);
+        expect(code).toContain(`$dd_m.i($dd_c,${JSON.stringify(idOf('useResize'))},2)`);
+        expect(code.split('$dd_m.i($dd_c,0,1)').length - 1).toBe(1);
+        expect(code.split('$dd_m.i($dd_c,0,2)').length - 1).toBe(2);
+        // The cleanup is an ordinary inner function.
+        expect(code.split('$dd_m.i($dd_c)').length - 1).toBe(1);
+    });
+
+    test('class render methods and commit lifecycles pass their kind', () => {
+        const result = transformModule({
+            code: `${EFFECTS_PRELUDE}
+                class Counter extends Component {
+                    componentDidMount() {}
+                    componentDidUpdate() {}
+                    componentWillUnmount() {}
+                    onClick() {}
+                    render() { return jsx('button', {}); }
+                }
+            `,
+            modulePath: 'src/App.jsx',
+            absolutePath: '/repo/src/App.jsx',
+            namespace: 'test',
+        })!;
+        const id = JSON.stringify(result.entries.components[0].id);
+        expect(result.code.split(`$dd_m.i(${id},0,2)`).length - 1).toBe(2);
+        expect(result.code.split(`$dd_m.i(${id},0,3)`).length - 1).toBe(1);
+        expect(result.code.split(`$dd_m.i(${id})`).length - 1).toBe(2);
+    });
+
+    test('the runtime times bodies and effects for the component, hooks included', () => {
+        const clock = { now: 0 };
+        const { sandbox, runtime, idOf } = run(
+            `${EFFECTS_PRELUDE}
+            function tick(ms) { clock.now += ms; }
+            function useResize() {
+                useLayoutEffect(() => { tick(2); });
+            }
+            function Page() {
+                tick(1);
+                useResize();
+                useEffect(() => { tick(5); return () => tick(100); });
+                return jsx('div', {});
+            }
+            globalThis.$dd_rc.signals.enable();
+            Page();
+            effects.forEach((effect) => effect());
+        `,
+            { globals: { clock, performance: { now: () => clock.now } } },
+        );
+        const signals = (
+            runtime as unknown as { signals: { take: () => Record<string, unknown> } }
+        ).signals.take();
+        expect(signals).toEqual({
+            bodies: { [idOf('Page')]: [1, 1] },
+            effects: { [idOf('Page')]: [1, 5, 1, 2] },
+            window: [0, 1],
+        });
+        expect(sandbox.effects).toHaveLength(2);
+    });
+
+    test('an async effect callback is timed once, until its first await', () => {
+        const { code } = run(`${EFFECTS_PRELUDE}
+            function Page() {
+                useEffect(async () => { await null; });
+                return jsx('div', {});
+            }
+        `);
+        expect(code.split('$dd_m.i($dd_c,0,1)').length - 1).toBe(1);
+        expect(code.split('$dd_m.i($dd_c)').length - 1).toBe(1);
     });
 });
 
