@@ -42,10 +42,28 @@ interface PendingTask<TTask, TResult> {
     reject: (error: Error) => void;
 }
 
+export class WorkerStartupError extends Error {
+    readonly cause?: unknown;
+
+    constructor(message: string, cause?: unknown) {
+        super(message);
+        this.name = 'WorkerStartupError';
+        this.cause = cause;
+    }
+}
+
+export class WorkerTerminatedError extends Error {
+    constructor(message = 'TransformWorkerPool terminated') {
+        super(message);
+        this.name = 'WorkerTerminatedError';
+    }
+}
+
 interface WorkerSlot<TTask, TResult> {
     worker: Worker;
     inFlight: Map<number, PendingTask<TTask, TResult>>;
     idleTimer: ReturnType<typeof setTimeout> | undefined;
+    hasCompletedTask: boolean;
     dead: boolean;
 }
 
@@ -62,10 +80,13 @@ export interface TransformWorkerPoolOptions<TInit> {
     maxInFlightPerWorker?: number;
     /** Auto-terminate idle workers after this duration in ms (default: 3000). */
     idleTimeoutMs?: number;
+    /** Stop spawning after this many consecutive worker startup crashes (default: 3). */
+    maxStartupFailures?: number;
 }
 
 const DEFAULT_MAX_IN_FLIGHT_PER_WORKER = 1;
 const DEFAULT_IDLE_TIMEOUT_MS = 3_000;
+const DEFAULT_MAX_STARTUP_FAILURES = 3;
 const MAX_DEFAULT_WORKERS = 4;
 
 function parseNonNegativeInt(value: string | undefined): number | undefined {
@@ -211,10 +232,13 @@ export class TransformWorkerPool<TInit, TTask, TResult> {
     private readonly size: number;
     private readonly maxInFlightPerWorker: number;
     private readonly idleTimeoutMs: number;
+    private readonly maxStartupFailures: number;
 
     private slots: WorkerSlot<TTask, TResult>[] = [];
     private queue: PendingTask<TTask, TResult>[] = [];
     private nextTaskId = 1;
+    private consecutiveStartupFailures = 0;
+    private startupFailureError: WorkerStartupError | undefined;
 
     constructor(options: TransformWorkerPoolOptions<TInit> & { pnpPath?: string }) {
         if (!Number.isInteger(options.size) || options.size < 1) {
@@ -230,13 +254,22 @@ export class TransformWorkerPool<TInit, TTask, TResult> {
         this.maxInFlightPerWorker =
             options.maxInFlightPerWorker ?? DEFAULT_MAX_IN_FLIGHT_PER_WORKER;
         this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+        this.maxStartupFailures = options.maxStartupFailures ?? DEFAULT_MAX_STARTUP_FAILURES;
     }
 
     get activeWorkerCount(): number {
         return this.slots.length;
     }
 
+    get isBroken(): boolean {
+        return this.startupFailureError !== undefined;
+    }
+
     run(payload: TTask): Promise<TResult> {
+        if (this.startupFailureError) {
+            return Promise.reject(this.startupFailureError);
+        }
+
         return new Promise<TResult>((resolve, reject) => {
             this.queue.push({
                 taskId: this.nextTaskId++,
@@ -250,13 +283,15 @@ export class TransformWorkerPool<TInit, TTask, TResult> {
 
     /**
      * Terminate all currently running worker threads and reject any remaining
-     * in-flight/queued tasks. Calling `run()` again later (e.g., watch rebuilds)
-     * will lazily spawn fresh workers.
+     * in-flight/queued tasks with `WorkerTerminatedError`. Calling `run()` again
+     * later (e.g., watch rebuilds) will lazily spawn fresh workers unless the
+     * pool tripped its startup-failure circuit breaker.
      */
     async terminateAll(): Promise<void> {
+        const termErr = new WorkerTerminatedError();
         const queued = this.queue.splice(0, this.queue.length);
         for (const pending of queued) {
-            pending.reject(new Error('TransformWorkerPool terminated'));
+            pending.reject(termErr);
         }
 
         const slotsToClose = this.slots.splice(0, this.slots.length);
@@ -268,7 +303,7 @@ export class TransformWorkerPool<TInit, TTask, TResult> {
                     slot.idleTimer = undefined;
                 }
                 for (const pending of slot.inFlight.values()) {
-                    pending.reject(new Error('TransformWorkerPool terminated'));
+                    pending.reject(termErr);
                 }
                 slot.inFlight.clear();
                 await slot.worker.terminate();
@@ -277,6 +312,9 @@ export class TransformWorkerPool<TInit, TTask, TResult> {
     }
 
     private drainQueue(): void {
+        if (this.startupFailureError) {
+            return;
+        }
         while (this.queue.length > 0) {
             const slot = this.findAvailableSlot();
             if (!slot) {
@@ -313,8 +351,9 @@ export class TransformWorkerPool<TInit, TTask, TResult> {
 
     private spawnSlot(): WorkerSlot<TTask, TResult> {
         // Strip NODE_OPTIONS so worker threads don't inherit host preloaders,
-        // profilers, or ts-node hooks. Yarn PnP (if active) is bootstrapped
-        // explicitly inside the worker via `workerData.pnpPath`.
+        // profilers, or ts-node hooks. Under Yarn PnP, preload `.pnp.cjs` via
+        // `execArgv` so Node can read worker scripts stored inside `.zip`
+        // archives before the script body executes.
         const workerEnv = { ...process.env };
         delete workerEnv.NODE_OPTIONS;
 
@@ -326,7 +365,7 @@ export class TransformWorkerPool<TInit, TTask, TResult> {
 
         const worker = new Worker(this.workerScriptPath, {
             workerData,
-            execArgv: [],
+            execArgv: this.pnpPath ? ['--require', this.pnpPath] : [],
             env: workerEnv,
         });
 
@@ -334,10 +373,14 @@ export class TransformWorkerPool<TInit, TTask, TResult> {
             worker,
             inFlight: new Map(),
             idleTimer: undefined,
+            hasCompletedTask: false,
             dead: false,
         };
 
         worker.on('message', (msg: WorkerResponseMessage<TResult>) => {
+            slot.hasCompletedTask = true;
+            this.consecutiveStartupFailures = 0;
+
             const pending = slot.inFlight.get(msg.taskId);
             if (!pending) {
                 return;
@@ -429,12 +472,36 @@ export class TransformWorkerPool<TInit, TTask, TResult> {
         if (slot.dead) {
             return;
         }
+        const crashedOnStartup = !slot.hasCompletedTask;
         this.removeSlot(slot);
+
+        let rejectionError: Error = error;
+        if (crashedOnStartup) {
+            this.consecutiveStartupFailures += 1;
+            const startupErr = new WorkerStartupError(
+                `Transform worker failed to start: ${error.message}`,
+                error,
+            );
+            rejectionError = startupErr;
+            if (this.consecutiveStartupFailures >= this.maxStartupFailures) {
+                this.startupFailureError = startupErr;
+            }
+        }
+
         for (const pending of slot.inFlight.values()) {
-            pending.reject(error);
+            pending.reject(rejectionError);
         }
         slot.inFlight.clear();
         slot.worker.terminate().catch(() => {});
+
+        if (this.startupFailureError) {
+            const queued = this.queue.splice(0, this.queue.length);
+            for (const pending of queued) {
+                pending.reject(this.startupFailureError);
+            }
+            return;
+        }
+
         this.drainQueue();
     }
 
@@ -449,4 +516,65 @@ export class TransformWorkerPool<TInit, TTask, TResult> {
             this.slots.splice(idx, 1);
         }
     }
+}
+
+export interface SharedWorkerPoolHandle<TTask, TResult> {
+    run: (payload: TTask) => Promise<TResult>;
+    release: () => Promise<void>;
+    readonly isBroken: boolean;
+}
+
+interface SharedPoolEntry {
+    pool: TransformWorkerPool<any, any, any>;
+    refCount: number;
+}
+
+const sharedPools = new Map<string, SharedPoolEntry>();
+
+/**
+ * Acquire a process-wide reference-counted `TransformWorkerPool` keyed by
+ * worker script + init config + size. Multiple bundler compilers in the same
+ * Node process share one bounded pool instead of multiplying worker threads,
+ * and the pool terminates once the last holder calls `release()`.
+ */
+export function acquireSharedWorkerPool<TInit, TTask, TResult>(
+    key: string,
+    options: TransformWorkerPoolOptions<TInit> & { pnpPath?: string },
+): SharedWorkerPoolHandle<TTask, TResult> {
+    let entry = sharedPools.get(key);
+    if (!entry) {
+        entry = {
+            pool: new TransformWorkerPool<TInit, TTask, TResult>(options),
+            refCount: 0,
+        };
+        sharedPools.set(key, entry);
+    }
+    entry.refCount += 1;
+
+    const pool = entry.pool as TransformWorkerPool<TInit, TTask, TResult>;
+    let released = false;
+
+    return {
+        get isBroken() {
+            return pool.isBroken;
+        },
+        run(payload: TTask): Promise<TResult> {
+            return pool.run(payload);
+        },
+        async release(): Promise<void> {
+            if (released) {
+                return;
+            }
+            released = true;
+            const current = sharedPools.get(key);
+            if (!current || current.pool !== pool) {
+                return;
+            }
+            current.refCount -= 1;
+            if (current.refCount <= 0) {
+                sharedPools.delete(key);
+                await pool.terminateAll();
+            }
+        },
+    };
 }
