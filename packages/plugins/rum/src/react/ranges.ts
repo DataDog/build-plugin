@@ -26,13 +26,8 @@ const QUOTED_ID_RX = /["'`]([0-9a-z]{8})["'`]/g;
 
 export type EmittedChunk = { file: string; code: string };
 
-/**
- * Offsets of every component and hook in the emitted chunks, after minification: the code range
- * of the function or class each stamp `<runtime>.s(<target>, "<id>")` points to. Stamps survive
- * minification because they run, and they reference the function they stamp, so it can't be
- * inlined away. Kept out of the catalogue: they need the final chunks, and the catalogue's hash is
- * injected into those chunks.
- */
+// The code range of the function or class each stamp `<alias>.s(<target>, "<id>")` points to, in
+// the emitted chunks. Stamps survive minification: they run, and keep what they stamp alive.
 export const buildRanges = (catalogue: Catalogue, chunks: EmittedChunk[]): Ranges => {
     const ids = new Set([...catalogue.components, ...catalogue.hooks].map((entry) => entry.id));
     return {

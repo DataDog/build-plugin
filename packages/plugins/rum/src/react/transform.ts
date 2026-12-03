@@ -89,11 +89,8 @@ const NOOP_RUNTIME =
 const PAGE_RUNTIME = `globalThis.${REACT_RUNTIME_GLOBAL}`;
 const RUNTIME_OR_NOOP = `${PAGE_RUNTIME}&&${PAGE_RUNTIME}.v>=${REACT_RUNTIME_VERSION}?${PAGE_RUNTIME}:${NOOP_RUNTIME}`;
 
-/**
- * The runtime module that instrumented ES modules import their alias from. Bundlers evaluate it
- * once, before the first module that imports it. The runtime snippet runs earlier, at the top of
- * the chunks that load with the page, so the module sees the page's runtime when it is there.
- */
+// The module instrumented ES modules import their alias from, evaluated before the first of them
+// and after the runtime snippet, which tops every chunk that loads with the page.
 export const getRuntimeModuleCode = () => `export default ${RUNTIME_OR_NOOP};\n`;
 
 /**

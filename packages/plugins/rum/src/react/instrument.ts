@@ -55,8 +55,7 @@ const QUERY_HOOKS = new Set([
  * - every function created inside a component or hook pushes that context when it runs, so
  *   effects, handlers, timers and promise callbacks run in their component's context;
  * - async functions pop the context before each `await` and push it again on resume.
- * Callbacks that run synchronously while the context they would push is already pushed are left
- * as they are (see `markSyncCallbacks`).
+ * Callbacks that run synchronously while the context they would push is pushed stay unwrapped.
  * Bodies are wrapped in try/catch/finally: `finally` pops the context, `catch` tags the error
  * object with it.
  *
@@ -90,8 +89,7 @@ export class Instrumenter {
         this.options = options;
     }
 
-    // Functions that the call they are passed to runs before returning, or that React runs while
-    // rendering their owner. Collected as call expressions are walked.
+    // Callbacks that run synchronously in their owner's pushed context, marked at their call.
     private readonly syncCallbacks = new Set<t.Node>();
 
     instrument(program: t.Program) {
@@ -166,18 +164,9 @@ export class Instrumenter {
         }
     }
 
-    /**
-     * Callbacks that run before their call returns, or during their owner component's render,
-     * so the context active when they run is the one they would push:
-     * - array iteration callbacks (`items.map(fn)`, `Array.from(items, fn)`);
-     * - `useMemo` factories, `useState` and `useReducer` initialisers and inline reducers;
-     * - functional updates of a state setter destructured in the same component
-     *   (`setOpen((open) => !open)`): React runs them in the setter call or while rendering the
-     *   component;
-     * - store selectors (`useStore((state) => state.items)`).
-     * An error they throw is tagged by the enclosing function, with the same context. They're
-     * still wrapped where the enclosing function doesn't push (a hook body, a class field).
-     */
+    // Run before their call returns or while their component renders: array callbacks, `useMemo`
+    // factories, state initialisers and reducers, functional updates of the component's own
+    // setters, store selectors. Skipped only where the enclosing function pushes (see `walk`).
     private markSyncCallbacks(call: t.CallExpression, scope: Scope) {
         const { t } = this;
         const { callee } = call;
