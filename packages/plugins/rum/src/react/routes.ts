@@ -25,9 +25,11 @@ export type ModuleRoute = {
     opaqueChildren?: true;
 };
 
-// Modules that may declare routes, checked before the route pass.
+// Modules that may declare routes, checked before the route pass. Modules with `<Route>`
+// elements have JSX calls, so only the factories make a module without JSX worth parsing.
 export const ROUTES_QUICK_CHECK_RX =
-    /create(Browser|Hash|Memory|Static)Router|createRoutesFrom|useRoutes|Route\b/;
+    /create(Browser|Hash|Memory|Static)Router|createRoutesFrom|useRoutes|\bRoutes?\b/;
+export const ROUTER_FACTORY_RX = /create(Browser|Hash|Memory|Static)Router|createRoutesFrom/;
 
 // Route object factories: their first argument is an array of route objects.
 const ROUTER_FACTORIES = new Set([

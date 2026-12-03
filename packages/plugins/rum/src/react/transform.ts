@@ -15,7 +15,7 @@ import {
 } from './constants';
 import { computeSymbolId, getSymbolKey } from './ids';
 import { Instrumenter } from './instrument';
-import { ROUTES_QUICK_CHECK_RX, RouteDetector } from './routes';
+import { ROUTER_FACTORY_RX, ROUTES_QUICK_CHECK_RX, RouteDetector } from './routes';
 import type { ModuleRoute } from './routes';
 import type {
     CatalogueComponent,
@@ -104,10 +104,9 @@ export const getRuntimeModuleCode = () => `export default ${RUNTIME_OR_NOOP};\n`
  */
 export function transformModule(input: TransformInput): TransformOutput | undefined {
     const asyncContext = input.asyncContext === true && input.instrument !== false;
-    const mayDeclareRoutes = ROUTES_QUICK_CHECK_RX.test(input.code);
     if (
         !QUICK_CHECK_RX.test(input.code) &&
-        !mayDeclareRoutes &&
+        !ROUTER_FACTORY_RX.test(input.code) &&
         !(asyncContext && ASYNC_RX.test(input.code))
     ) {
         return undefined;
@@ -122,7 +121,9 @@ export function transformModule(input: TransformInput): TransformOutput | undefi
     const detector = new Detector(input, types);
     detector.visit(ast.program, []);
     detector.finish();
-    const routes = mayDeclareRoutes ? detectRoutes(ast.program, types, detector) : [];
+    const routes = ROUTES_QUICK_CHECK_RX.test(input.code)
+        ? detectRoutes(ast.program, types, detector)
+        : [];
 
     const s = new MagicString(input.code);
     if (input.instrument !== false) {
