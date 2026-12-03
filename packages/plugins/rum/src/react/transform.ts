@@ -7,8 +7,8 @@ import type { SourceMap } from 'magic-string';
 import path from 'path';
 
 import {
+    REACT_MODULE_RUNTIME_VERSION,
     REACT_RUNTIME_GLOBAL,
-    REACT_RUNTIME_VERSION,
     RUNTIME_ALIAS,
     RUNTIME_MODULE_ID,
     STAMP_FLAG_LIBRARY,
@@ -87,7 +87,7 @@ const ASYNC_RX = /\basync\b/;
 const NOOP_RUNTIME =
     '{s:function(t){return t},r:function(){return 0},i:function(){return 0},h:function(){},o:function(){},u:function(k,v){return v},x:function(){},k:function(){},j:function(){return 0},q:function(o){return o}}';
 const PAGE_RUNTIME = `globalThis.${REACT_RUNTIME_GLOBAL}`;
-const RUNTIME_OR_NOOP = `${PAGE_RUNTIME}&&${PAGE_RUNTIME}.v>=${REACT_RUNTIME_VERSION}?${PAGE_RUNTIME}:${NOOP_RUNTIME}`;
+const RUNTIME_OR_NOOP = `${PAGE_RUNTIME}&&${PAGE_RUNTIME}.v>=${REACT_MODULE_RUNTIME_VERSION}?${PAGE_RUNTIME}:${NOOP_RUNTIME}`;
 
 // The module instrumented ES modules import their alias from, evaluated before the first of them
 // and after the runtime snippet, which tops every chunk that loads with the page.

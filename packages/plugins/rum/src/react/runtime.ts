@@ -2,7 +2,13 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
-import { REACT_BUILD_GLOBAL, REACT_RUNTIME_GLOBAL, REACT_RUNTIME_VERSION } from './constants';
+import {
+    PROLOGUE_KIND_LAYOUT_EFFECT,
+    PROLOGUE_KIND_PASSIVE_EFFECT,
+    REACT_BUILD_GLOBAL,
+    REACT_RUNTIME_GLOBAL,
+    REACT_RUNTIME_VERSION,
+} from './constants';
 
 /**
  * The snippet injected at the top of the chunks that load with the page: the entries and the
@@ -13,8 +19,9 @@ import { REACT_BUILD_GLOBAL, REACT_RUNTIME_GLOBAL, REACT_RUNTIME_VERSION } from 
  *
  * Runtime contract (`$dd_rc`):
  * - `s(target, id, flags)` stamps a component, hook or context with its ID and returns it;
- * - `r(id)` / `i(id, hookId)` push a context (a component render, a function created in a
- *   component or hook) and return a token; `o(token)` pops back to below it;
+ * - `r(id)` / `i(id, hookId, kind)` push a context (a component render, a function created in a
+ *   component or hook) and return a token; `o(token)` pops back to below it. `kind` marks effect
+ *   callbacks and class `render` methods;
  * - `h()` returns the component rendering now, for hook bodies;
  * - `u(token, value)` pops before an `await` and returns the awaited value unchanged;
  * - `x(error, token)` tags an error object with the context at `token` (the innermost wins);
@@ -25,7 +32,11 @@ import { REACT_BUILD_GLOBAL, REACT_RUNTIME_GLOBAL, REACT_RUNTIME_VERSION } from 
  * - `current()` / `tag(error)` are read by the SDK when a request or an error starts;
  * - `devtools.onCommit(listener)` subscribes to React commits through the DevTools global hook,
  *   which this snippet installs (or wraps, when React DevTools or react-refresh installed it
- *   first). It must run before react-dom evaluates: React reads the hook only then.
+ *   first). It must run before react-dom evaluates: React reads the hook only then;
+ * - `signals.enable()` starts timing component bodies and effect callbacks (v5), and
+ *   `signals.take()` returns what was recorded since its last call and resets it:
+ *   `{ bodies: {id: [count, ms]}, effects: {id: [passiveRuns, passiveMs, layoutRuns, layoutMs]},
+ *   window?: [start, end] }`. Times are self times: nested timed frames are excluded.
  */
 export const getReactRuntimeSnippet = (buildId: string): string => `
 var g = globalThis;
@@ -99,8 +110,64 @@ if (!g.${REACT_RUNTIME_GLOBAL}) {
             }
         } catch (e) {}
     }
+    // Prologue signals. Until \`signals.enable()\`, a prologue costs one check of \`recording\` and
+    // a pop one check of \`timedCount\`.
+    var perf = g.performance;
+    var recording = false;
+    var timedCount = 0;
+    // The timed frames still open, innermost last: token, component ID, kind, start, nested ms.
+    var timedTokens = [];
+    var timedIds = [];
+    var timedKinds = [];
+    var timedStarts = [];
+    var timedNested = [];
+    var bodies = {};
+    var effects = {};
+    var windowStart;
+    var windowEnd;
+    var begin = function (token, id, kind) {
+        timedTokens[timedCount] = token;
+        timedIds[timedCount] = id;
+        timedKinds[timedCount] = kind;
+        timedNested[timedCount] = 0;
+        timedStarts[timedCount] = perf.now();
+        timedCount++;
+    };
+    // Closes the timed frames the pop to \`token\` removes.
+    var end = function (token) {
+        var at;
+        while (timedCount && timedTokens[timedCount - 1] >= token) {
+            at = at === undefined ? perf.now() : at;
+            timedCount--;
+            var start = timedStarts[timedCount];
+            var elapsed = at - start;
+            var own = Math.max(0, elapsed - timedNested[timedCount]);
+            var id = timedIds[timedCount];
+            var kind = timedKinds[timedCount];
+            if (timedCount) {
+                timedNested[timedCount - 1] += elapsed;
+            }
+            if (kind === ${PROLOGUE_KIND_PASSIVE_EFFECT} || kind === ${PROLOGUE_KIND_LAYOUT_EFFECT}) {
+                var effect = effects[id] || (effects[id] = [0, 0, 0, 0]);
+                var slot = kind === ${PROLOGUE_KIND_PASSIVE_EFFECT} ? 0 : 2;
+                effect[slot]++;
+                effect[slot + 1] += own;
+            } else {
+                var body = bodies[id] || (bodies[id] = [0, 0]);
+                body[0]++;
+                body[1] += own;
+                if (windowStart === undefined || start < windowStart) {
+                    windowStart = start;
+                }
+                windowEnd = at;
+            }
+        }
+    };
     var pop = function (token) {
         if (token > 0 && contexts.length >= token) {
+            if (timedCount) {
+                end(token);
+            }
             contexts.length = token - 1;
             hooks.length = token - 1;
             inherited.length = token - 1;
@@ -114,6 +181,22 @@ if (!g.${REACT_RUNTIME_GLOBAL}) {
                 commitListeners.push(listener);
             }
         },
+        signals: {
+            enable: function () {
+                recording = !!perf && typeof perf.now === 'function';
+                return recording;
+            },
+            take: function () {
+                var taken = { bodies: bodies, effects: effects };
+                if (windowStart !== undefined) {
+                    taken.window = [windowStart, windowEnd];
+                }
+                bodies = {};
+                effects = {};
+                windowStart = windowEnd = undefined;
+                return taken;
+            }
+        },
         s: function (target, id, flags) {
             if (target && (typeof target === 'function' || typeof target === 'object')) {
                 try {
@@ -123,10 +206,19 @@ if (!g.${REACT_RUNTIME_GLOBAL}) {
             return target;
         },
         r: function (id) {
-            return push(id);
+            var token = push(id);
+            if (recording) {
+                begin(token, id, 0);
+            }
+            return token;
         },
-        i: function (id, hookId) {
-            return push(id, hookId);
+        // \`hookId\` is 0 in effect prologues of components, which pass a \`kind\` after it.
+        i: function (id, hookId, kind) {
+            var token = push(id, hookId || undefined);
+            if (recording && kind) {
+                begin(token, id, kind);
+            }
+            return token;
         },
         k: function () {
             var index = contexts.length - 1;
