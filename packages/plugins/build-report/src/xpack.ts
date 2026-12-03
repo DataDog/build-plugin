@@ -32,6 +32,14 @@ export const getXpackPlugin =
         type Module = IterableElement<Compilation['modules']>;
         type Dependency = IterableElement<IterableElement<Module['blocks']>['dependencies']>;
         type Chunk = IterableElement<Compilation['chunks']>;
+        // Common surface of Webpack's and Rspack's graphs.
+        type ModuleGraph = {
+            getModule(dependency: Dependency): (Module & { rootModule?: Module }) | null;
+        };
+        type ChunkGraph = {
+            getChunkModules(chunk: Chunk): Module[];
+            getModuleId(module: Module): string | number | null;
+        };
         type IndexedModule = {
             identifier: Module['identifier'];
             dependencies: Dependency[];
@@ -197,6 +205,22 @@ export const getXpackPlugin =
             return false;
         };
 
+        const getDependencyIdentifier = (
+            mod: Module | IndexedModule | null | undefined,
+            moduleIdentifier: string,
+        ): string | undefined => {
+            const identifier = mod?.identifier();
+            if (
+                !mod ||
+                !identifier ||
+                !isModuleSupported(identifier) ||
+                identifier === moduleIdentifier
+            ) {
+                return undefined;
+            }
+            return isExternal(mod) ? cleanExternalName(identifier) : identifier;
+        };
+
         // Intercept the compilation to then get the modules.
         compiler.hooks.thisCompilation.tap(PLUGIN_NAME, (compilation) => {
             clear();
@@ -205,6 +229,7 @@ export const getXpackPlugin =
                 PLUGIN_NAME,
                 (finishedModules: Iterable<Module>) => {
                     timeBuildReport.resume();
+                    const moduleGraph: ModuleGraph = compilation.moduleGraph;
                     const timeGraph = log.time('dependency graph');
                     // First loop to create indexes.
                     const timeIndex = log.time('indexing modules');
@@ -218,34 +243,15 @@ export const getXpackPlugin =
                     for (const module of finishedModules) {
                         const moduleIdentifier = module.identifier();
                         const moduleName = cleanName(context.bundler.outDir, moduleIdentifier);
-                        const dependencies: Set<string> = new Set(
-                            getAllDependencies(module)
-                                .map((dep) => {
-                                    const mod = getModuleFromDep(module, dep);
-
-                                    // Ignore those we can't identify.
-                                    if (!mod?.identifier()) {
-                                        return false;
-                                    }
-
-                                    const identifier = mod.identifier();
-
-                                    // Only what we support.
-                                    if (!isModuleSupported(identifier)) {
-                                        return false;
-                                    }
-
-                                    // Don't add itself as a dependency.
-                                    if (identifier === moduleIdentifier) {
-                                        return false;
-                                    }
-
-                                    return isExternal(mod)
-                                        ? cleanExternalName(identifier)
-                                        : identifier;
-                                })
-                                .filter(Boolean) as string[],
-                        );
+                        const dependencies: Set<string> = new Set();
+                        for (const dep of getAllDependencies(module)) {
+                            // Request-string matching misses directory and extensionless imports.
+                            const mod = moduleGraph.getModule(dep) || getModuleFromDep(module, dep);
+                            const identifier = getDependencyIdentifier(mod, moduleIdentifier);
+                            if (identifier) {
+                                dependencies.add(identifier);
+                            }
+                        }
 
                         if (!isModuleSupported(moduleIdentifier)) {
                             continue;
@@ -276,6 +282,8 @@ export const getXpackPlugin =
                                   name: cleanExternalName(moduleName),
                                   dependencies: new Set(),
                                   dependents: new Set(),
+                                  staticDependencies: new Set(),
+                                  dynamicDependencies: new Set(),
                                   filepath: moduleIdentifier,
                                   type: 'external',
                               }
@@ -284,6 +292,8 @@ export const getXpackPlugin =
                                   name: moduleName,
                                   dependencies: new Set(),
                                   dependents: new Set(),
+                                  staticDependencies: new Set(),
+                                  dynamicDependencies: new Set(),
                                   filepath: moduleIdentifier,
                                   type: getType(moduleIdentifier),
                               };
@@ -345,24 +355,41 @@ export const getXpackPlugin =
             };
 
             const timeChunks = log.time('indexing chunks');
-            const chunkGraph = result.chunkGraph;
+            const chunkGraph: ChunkGraph = result.chunkGraph;
+            const moduleGraph: ModuleGraph = result.moduleGraph;
+            const shippedModules: Map<string, Module> = new Map();
+            const initialFiles: Set<string> = new Set();
             for (const chunk of chunks) {
                 const files = getChunkFiles(chunk);
+                const chunkModules: string[] = [];
 
-                const chunkModules =
-                    // @ts-expect-error: Reconciliating Webpack 5 and Rspack is hard.
-                    (chunkGraph?.getChunkModules(chunk) || [])
-                        .flatMap((m) => {
-                            // modules exists but isn't in the types.
-                            return 'modules' in m && Array.isArray(m.modules)
-                                ? m.modules.map((m2) => m2.identifier())
-                                : m.identifier();
-                        })
-                        .filter(isModuleSupported);
+                for (const chunkModule of chunkGraph.getChunkModules(chunk)) {
+                    const moduleId = chunkGraph.getModuleId(chunkModule);
+                    // Concatenated modules are only addressable through their host's id.
+                    const hostedModules: Module[] =
+                        'modules' in chunkModule && Array.isArray(chunkModule.modules)
+                            ? chunkModule.modules
+                            : [chunkModule];
+                    for (const hostedModule of hostedModules) {
+                        const identifier = hostedModule.identifier();
+                        if (!isModuleSupported(identifier)) {
+                            continue;
+                        }
+                        chunkModules.push(identifier);
+                        shippedModules.set(identifier, hostedModule);
+                        const input = reportInputsIndexed.get(identifier);
+                        if (input && moduleId !== null) {
+                            input.moduleId = moduleId;
+                        }
+                    }
+                }
 
                 for (const file of files) {
                     if (getType(file) === 'map') {
                         continue;
+                    }
+                    if (chunk.canBeInitial()) {
+                        initialFiles.add(file);
                     }
                     const fileModules = modulesPerFile.get(file) || new Set();
                     for (const module of chunkModules) {
@@ -372,6 +399,56 @@ export const getXpackPlugin =
                 }
             }
             timeChunks.end();
+
+            // Edges as shipped: after optimizations re-targeted imports
+            // and dropped the modules (side-effect-free barrels) that no chunk contains.
+            const timeShipped = log.time('building shipped dependencies');
+            const getShippedIdentifiers = (deps: Dependency[], moduleIdentifier: string) => {
+                const identifiers: Set<string> = new Set();
+                for (const dep of deps) {
+                    const target = moduleGraph.getModule(dep);
+                    // Imports of a concatenation's root get re-targeted to the concatenation.
+                    const mod = target?.rootModule || target;
+                    if (!mod || !shippedModules.has(mod.identifier())) {
+                        continue;
+                    }
+                    const identifier = getDependencyIdentifier(mod, moduleIdentifier);
+                    if (identifier) {
+                        identifiers.add(identifier);
+                    }
+                }
+                return identifiers;
+            };
+            for (const [moduleIdentifier, module] of shippedModules) {
+                const input = reportInputsIndexed.get(moduleIdentifier);
+                if (!input) {
+                    continue;
+                }
+                const blocks = 'blocks' in module ? module.blocks : [];
+                const blockDependencies = blocks.flatMap((block) => getAllDependencies(block));
+                const moduleDependencies = 'dependencies' in module ? module.dependencies : [];
+                const staticIdentifiers = getShippedIdentifiers(
+                    moduleDependencies,
+                    moduleIdentifier,
+                );
+                const dynamicIdentifiers = getShippedIdentifiers(
+                    blockDependencies,
+                    moduleIdentifier,
+                );
+                for (const identifier of staticIdentifiers) {
+                    const depInput = reportInputsIndexed.get(identifier);
+                    if (depInput) {
+                        input.staticDependencies?.add(depInput);
+                    }
+                }
+                for (const identifier of dynamicIdentifiers) {
+                    const depInput = reportInputsIndexed.get(identifier);
+                    if (depInput && !staticIdentifiers.has(identifier)) {
+                        input.dynamicDependencies?.add(depInput);
+                    }
+                }
+            }
+            timeShipped.end();
 
             // Build outputs
             const timeOutputs = log.time('building outputs');
@@ -393,6 +470,8 @@ export const getXpackPlugin =
                     tempSourcemaps.push(file);
                     continue;
                 }
+
+                file.initial = initialFiles.has(file.filepath);
 
                 // Add the inputs.
                 const fileModules = modulesPerFile.get(file.filepath);

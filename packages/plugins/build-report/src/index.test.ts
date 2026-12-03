@@ -71,6 +71,24 @@ const isFileThirdParty = (file: Input | Output) => {
 };
 
 const MULTI_OUTPUTS_BUNDLERS = ['rollup', 'vite'];
+const XPACK_BUNDLERS = ['webpack', 'rspack'];
+
+const getNames = (files?: Set<Input>) =>
+    files &&
+    Array.from(files)
+        .map((file) => file.name)
+        .sort();
+
+// Inputs reachable from the entry through shipped static imports only.
+const getEagerInputs = (entry: Input) => {
+    const eager: Set<Input> = new Set([entry]);
+    for (const input of eager) {
+        for (const dependency of input.staticDependencies || []) {
+            eager.add(dependency);
+        }
+    }
+    return eager;
+};
 
 describe('Build Report Plugin', () => {
     describe('Basic build', () => {
@@ -543,6 +561,47 @@ describe('Build Report Plugin', () => {
                         ).toEqual(dependents);
                     },
                 );
+
+                test.each([
+                    {
+                        filename: 'hard_project/main1.js',
+                        staticDependencies: [
+                            'chalk/index.js',
+                            'hard_project/src/srcFile0.js',
+                            'hard_project/workspaces/app/workspaceFile1.js',
+                        ],
+                        dynamicDependencies: ['hard_project/src/dynamicChunk.js'],
+                    },
+                    {
+                        filename: 'hard_project/main2.js',
+                        staticDependencies: [
+                            'hard_project/src/srcFile0.js',
+                            'hard_project/src/srcFile1.js',
+                        ],
+                        dynamicDependencies: [],
+                    },
+                    {
+                        filename: 'hard_project/src/srcFile1.js',
+                        staticDependencies: ['hard_project/workspaces/app/workspaceFile1.js'],
+                        dynamicDependencies: ['hard_project/src/srcFile0.js'],
+                    },
+                ])(
+                    'Should split static and dynamic dependencies of $filename.',
+                    ({ filename, staticDependencies, dynamicDependencies }) => {
+                        const file = buildReports[name].inputs!.find(
+                            (input) => input.name === filename,
+                        )!;
+
+                        const isXpack = XPACK_BUNDLERS.includes(name);
+                        expect(getNames(file.staticDependencies)).toEqual(
+                            isXpack ? staticDependencies : undefined,
+                        );
+                        expect(getNames(file.dynamicDependencies)).toEqual(
+                            isXpack ? dynamicDependencies : undefined,
+                        );
+                        expect(typeof file.moduleId).toBe(isXpack ? 'number' : 'undefined');
+                    },
+                );
             });
 
             describe('Outputs.', () => {
@@ -756,6 +815,57 @@ describe('Build Report Plugin', () => {
                 );
             });
         });
+    });
+
+    describe('Barrel build', () => {
+        const bundlerOutdir: Record<string, string> = {};
+        const buildReports: Record<string, BuildReport> = {};
+
+        beforeAll(async () => {
+            await runBundlers(
+                getPluginConfig(bundlerOutdir, buildReports),
+                { entry: { main: './barrel_project/main.js' } },
+                XPACK_BUNDLERS,
+            );
+        });
+
+        describe.each(BUNDLERS.filter((bundler) => XPACK_BUNDLERS.includes(bundler.name)))(
+            '$name - $version',
+            ({ name }) => {
+                test('Should skip the side-effect-free barrel in the shipped edges.', () => {
+                    const main = buildReports[name].inputs!.find(
+                        (input) => input.name === 'barrel_project/main.js',
+                    )!;
+                    expect(getNames(main.dependencies)).toEqual([
+                        'barrel_project/lazy.js',
+                        'barrel_project/lib/index.js',
+                    ]);
+                    expect(getNames(main.staticDependencies)).toEqual(['barrel_project/lib/a.js']);
+                    expect(getNames(main.dynamicDependencies)).toEqual(['barrel_project/lazy.js']);
+                });
+
+                test('Should only have the eager inputs in the initial outputs.', () => {
+                    const report = buildReports[name];
+                    const main = report.inputs!.find(
+                        (input) => input.name === 'barrel_project/main.js',
+                    )!;
+                    const jsOutputs = report.outputs!.filter((output) => output.type === 'js');
+                    const initialInputs = jsOutputs
+                        .filter((output) => output.initial)
+                        .flatMap((output) => output.inputs);
+                    const eagerInputs = getEagerInputs(main);
+
+                    expect(jsOutputs.filter((output) => !output.initial)).toHaveLength(1);
+                    expect(getNames(new Set(initialInputs as Input[]))).toEqual(
+                        getNames(eagerInputs),
+                    );
+                    expect(getNames(eagerInputs)).toEqual([
+                        'barrel_project/lib/a.js',
+                        'barrel_project/main.js',
+                    ]);
+                });
+            },
+        );
     });
 
     // Kept as .skip to test massive projects with the plugin.

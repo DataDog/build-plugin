@@ -1,0 +1,7 @@
+{
+    "name": "@tests/barrel_project",
+    "private": true,
+    "license": "MIT",
+    "author": "Datadog",
+    "sideEffects": false
+}
