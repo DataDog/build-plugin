@@ -11,7 +11,7 @@ import { TransformWorkerPool, getTransformWorkerCount, resolveWorkerScript } fro
 describe('TransformWorkerPool', () => {
     const savedEnv: Record<string, string | undefined> = {
         DD_BUILD_PLUGIN_WORKERS: process.env.DD_BUILD_PLUGIN_WORKERS,
-        JEST_WORKER_ID: process.env.JEST_WORKER_ID,
+        KUBERNETES_CPU_LIMIT: process.env.KUBERNETES_CPU_LIMIT,
         WORKERS: process.env.WORKERS,
     };
     let tempDir = '';
@@ -168,25 +168,39 @@ describe('TransformWorkerPool', () => {
         }
     });
 
-    it('respects DD_BUILD_PLUGIN_WORKERS, JEST_WORKER_ID, and WORKERS sizing rules', () => {
+    it('is opt-in via DD_BUILD_PLUGIN_WORKERS and respects auto/explicit/CPU sizing rules', () => {
+        // Disabled by default (opt-in) even when CPU budget is high.
+        delete process.env.DD_BUILD_PLUGIN_WORKERS;
+        process.env.WORKERS = '8';
+        expect(getTransformWorkerCount()).toBe(0);
+
         process.env.DD_BUILD_PLUGIN_WORKERS = '0';
+        expect(getTransformWorkerCount()).toBe(0);
+
+        process.env.DD_BUILD_PLUGIN_WORKERS = 'false';
+        expect(getTransformWorkerCount()).toBe(0);
+
+        process.env.DD_BUILD_PLUGIN_WORKERS = 'invalid';
         expect(getTransformWorkerCount()).toBe(0);
 
         process.env.DD_BUILD_PLUGIN_WORKERS = '4';
         expect(getTransformWorkerCount()).toBe(4);
 
-        delete process.env.DD_BUILD_PLUGIN_WORKERS;
-        expect(getTransformWorkerCount()).toBe(0);
-
-        delete process.env.JEST_WORKER_ID;
+        // Opt-in auto-sizing with WORKERS / KUBERNETES_CPU_LIMIT
+        process.env.DD_BUILD_PLUGIN_WORKERS = 'auto';
         process.env.WORKERS = '8';
         expect(getTransformWorkerCount()).toBe(4);
 
+        process.env.DD_BUILD_PLUGIN_WORKERS = 'true';
         process.env.WORKERS = '2';
         expect(getTransformWorkerCount()).toBe(0);
 
         process.env.WORKERS = '32';
         expect(getTransformWorkerCount()).toBe(4);
+
+        delete process.env.WORKERS;
+        process.env.KUBERNETES_CPU_LIMIT = '6';
+        expect(getTransformWorkerCount()).toBe(3);
     });
 
     it('resolves existing worker scripts and returns undefined when missing', () => {

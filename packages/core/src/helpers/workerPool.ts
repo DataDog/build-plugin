@@ -69,22 +69,17 @@ const DEFAULT_IDLE_TIMEOUT_MS = 3_000;
 const MAX_DEFAULT_WORKERS = 4;
 
 function parseNonNegativeInt(value: string | undefined): number | undefined {
-    if (value === undefined || value.trim() === '') {
+    if (value === undefined) {
         return undefined;
     }
-    const parsed = Number.parseInt(value, 10);
-    return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+    const trimmed = value.trim();
+    if (!/^\d+$/.test(trimmed)) {
+        return undefined;
+    }
+    const parsed = Number.parseInt(trimmed, 10);
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
-/**
- * Compute the default number of transform worker threads to use.
- *
- * - `DD_BUILD_PLUGIN_WORKERS=0` disables worker offloading (runs in-process).
- * - `DD_BUILD_PLUGIN_WORKERS=N` explicitly sets the pool size.
- * - Inside Jest (`JEST_WORKER_ID` set), defaults to 0 unless explicitly opted in.
- * - Otherwise respects `WORKERS` (CI container CPU budget) or `os.availableParallelism()`,
- *   using half the available CPUs capped at 4 to balance throughput, peak RSS, and bundler CPU.
- */
 function getCgroupCpuQuota(): number | undefined {
     if (process.platform !== 'linux') {
         return undefined;
@@ -106,13 +101,28 @@ function getCgroupCpuQuota(): number | undefined {
     return undefined;
 }
 
+/**
+ * Compute the number of transform worker threads to use.
+ *
+ * Worker offloading is opt-in via `DD_BUILD_PLUGIN_WORKERS`:
+ * - Unset, empty, `'0'`, `'false'`, or unrecognized values return `0` (runs in-process).
+ * - A positive integer `'N'` explicitly sets the pool size to `N`.
+ * - `'true'` or `'auto'` auto-sizes the pool using `WORKERS`, `KUBERNETES_CPU_LIMIT`,
+ *   Linux cgroup v2 CPU quota, or `os.availableParallelism()`, using half the available
+ *   CPUs capped at 4 (or `0` when `cpuBudget <= 2`).
+ */
 export function getTransformWorkerCount(): number {
-    const explicit = parseNonNegativeInt(process.env.DD_BUILD_PLUGIN_WORKERS);
+    const raw = process.env.DD_BUILD_PLUGIN_WORKERS?.trim().toLowerCase();
+    if (!raw || raw === '0' || raw === 'false') {
+        return 0;
+    }
+
+    const explicit = parseNonNegativeInt(raw);
     if (explicit !== undefined) {
         return explicit;
     }
 
-    if (process.env.JEST_WORKER_ID !== undefined) {
+    if (raw !== 'true' && raw !== 'auto') {
         return 0;
     }
 
