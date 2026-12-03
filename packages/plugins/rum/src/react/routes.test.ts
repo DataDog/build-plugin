@@ -154,6 +154,21 @@ describe('React routes: route objects', () => {
         expect(describeRoutes(result.routes)).toEqual([`/: #${id}`]);
     });
 
+    test('reads routes whose lazy loaders asyncContext instruments', () => {
+        const result = transformModule({
+            code: `
+                import { createBrowserRouter } from 'react-router';
+                createBrowserRouter([{ path: '/feed', lazy: async () => ({ Component: (await import('./Feed')).Feed }) }]);
+            `,
+            modulePath: 'src/router.js',
+            absolutePath: '/repo/src/router.js',
+            namespace: 'test',
+            asyncContext: true,
+        })!;
+        expect(result.code).toContain('$dd_m.k()');
+        expect(describeRoutes(result.routes)).toEqual(['/feed (lazy): ./Feed#Feed']);
+    });
+
     test('returns the routes of a module with nothing to instrument, unchanged', () => {
         const code = `import { createBrowserRouter } from 'react-router';\nimport { Home } from './Home';\nexport const router = createBrowserRouter([{ path: '/', Component: Home }]);\n`;
         const result = transformModule({
