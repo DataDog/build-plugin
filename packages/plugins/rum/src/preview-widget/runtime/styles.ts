@@ -53,7 +53,7 @@ code{background:var(--muted);padding:1px 5px;border-radius:4px}
 .hd{display:flex;align-items:center;gap:10px;padding:10px 10px 0 10px}
 .ttl{font-weight:600}
 .tabs{display:flex;padding:0 6px;border-bottom:1px solid var(--line);margin-top:6px}
-.tb{border:none;background:none;border-bottom:2px solid transparent;padding:8px 10px;font:inherit;font-weight:500;font-size:13px;color:var(--fg-2);cursor:pointer}
+.tb{border:none;background:none;border-bottom:2px solid transparent;padding:8px 8px;font:inherit;font-weight:500;font-size:13px;color:var(--fg-2);cursor:pointer}
 .tb.on{border-bottom-color:var(--accent-line);color:var(--fg)}
 .body{padding:4px 12px 12px;max-height:min(60vh,440px);overflow-y:auto;overscroll-behavior:contain}
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid var(--line)}

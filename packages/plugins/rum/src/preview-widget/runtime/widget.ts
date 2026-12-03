@@ -2,7 +2,13 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
-import { DEFAULT_MIN_SESSIONS, diffAudits, parseBaseline, toLiveView } from './format';
+import {
+    DEFAULT_MIN_SESSIONS,
+    diffAudits,
+    parseBaseline,
+    toLiveResource,
+    toLiveView,
+} from './format';
 import type { Corner, Point, Size } from './position';
 import {
     CLICK_THRESHOLD,
@@ -13,13 +19,17 @@ import {
     nearestCorner,
 } from './position';
 import { STYLES } from './styles';
-import type { PreviewWidgetRuntimeConfig, RumViewEventLike } from './types';
+import type { PreviewWidgetRuntimeConfig, RumResourceEventLike, RumViewEventLike } from './types';
 import type { RenderContext, State, Tab } from './view';
 import { renderLauncher, renderPanel } from './view';
 
 export const HOST_ID = 'dd-rum-preview-widget';
 const STORAGE_KEY = 'dd-rum-preview-widget:v1';
 const SDK_POLL_MS = 200;
+// Bounds memory on pages that load many modules, like unbundled dev servers.
+const MAX_RESOURCES_PER_VIEW = 2000;
+const MAX_TRACKED_VIEWS = 5;
+const RESOURCE_RENDER_DELAY_MS = 250;
 const DEFAULT_SDK_TIMEOUT_MS = 15000;
 
 type RumGlobal = {
@@ -89,6 +99,7 @@ class PreviewWidget {
     private sdkTimer: ReturnType<typeof setTimeout> | undefined;
     private auditRun = 0;
     private pendingRender = false;
+    private renderTimer: ReturnType<typeof setTimeout> | undefined;
 
     constructor(config: PreviewWidgetRuntimeConfig) {
         this.config = config;
@@ -100,6 +111,7 @@ class PreviewWidget {
             sdk: 'starting',
             baseline: { status: 'loading' },
             errorsByView: {},
+            resourcesByView: {},
             audit: { status: 'idle' },
         };
         if (persisted.x !== undefined && persisted.y !== undefined) {
@@ -146,6 +158,7 @@ class PreviewWidget {
 
     private get ctx(): RenderContext {
         return {
+            devServer: this.config.devServer,
             version: this.config.version,
             site: this.config.site,
             minSessions: this.config.minSessions ?? DEFAULT_MIN_SESSIONS,
@@ -220,14 +233,18 @@ class PreviewWidget {
                 }
                 hasHook = true;
                 registerEventCollectedHook(({ eventType, event }) => {
-                    if (eventType !== 'view') {
+                    if (eventType !== 'view' && eventType !== 'resource') {
                         return;
                     }
                     if (!event) {
                         this.markUnsupported();
                         return;
                     }
-                    this.onViewEvent(event as RumViewEventLike);
+                    if (eventType === 'view') {
+                        this.onViewEvent(event as RumViewEventLike);
+                    } else {
+                        this.onResourceEvent(event as RumResourceEventLike);
+                    }
                 });
             },
         });
@@ -252,6 +269,37 @@ class PreviewWidget {
             'This RUM SDK version can’t share view data with plugins. It needs addPlugin() and the event in registerEventCollectedHook.';
         this.announce('The RUM SDK can’t share view data with the widget.');
         this.render();
+    }
+
+    private onResourceEvent(event: RumResourceEventLike) {
+        const viewId = event.view?.id;
+        if (!viewId) {
+            return;
+        }
+        const byView = this.state.resourcesByView;
+        if (!byView[viewId]) {
+            const tracked = Object.keys(byView);
+            if (tracked.length >= MAX_TRACKED_VIEWS) {
+                delete byView[tracked[0]];
+            }
+            byView[viewId] = [];
+        }
+        if (byView[viewId].length < MAX_RESOURCES_PER_VIEW) {
+            byView[viewId].push(toLiveResource(event));
+        }
+        if (viewId === this.state.view?.id && this.state.open && this.state.tab === 'run') {
+            this.scheduleRender();
+        }
+    }
+
+    private scheduleRender() {
+        if (this.renderTimer !== undefined) {
+            return;
+        }
+        this.renderTimer = setTimeout(() => {
+            this.renderTimer = undefined;
+            this.render();
+        }, RESOURCE_RENDER_DELAY_MS);
     }
 
     private onViewEvent(event: RumViewEventLike) {

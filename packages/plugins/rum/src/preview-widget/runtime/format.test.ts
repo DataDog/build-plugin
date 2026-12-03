@@ -4,6 +4,11 @@
 
 import {
     diffAudits,
+    formatBytes,
+    formatDurationDelta,
+    getHeaviestScripts,
+    summarizeResources,
+    toLiveResource,
     formatDelta,
     formatMetric,
     getPreviewQuery,
@@ -105,5 +110,50 @@ describe('Preview widget format', () => {
         expect(isLcpUnavailable({ ...view, loadingType: 'route_change' })).toBe(true);
         expect(isLcpUnavailable({ ...view, loadingType: 'initial_load' })).toBe(false);
         expect(isLcpUnavailable({ ...view, loadingType: 'route_change', lcpMs: 900 })).toBe(false);
+    });
+
+    test.each([
+        [512, '512 B'],
+        [1536, '1.5 KB'],
+        [250 * 1024, '250 KB'],
+        [3 * 1024 * 1024, '3 MB'],
+    ])('Should format %s bytes as %s', (bytes, expected) => {
+        expect(formatBytes(bytes)).toBe(expected);
+    });
+
+    test('Should sign page load deltas', () => {
+        expect(formatDurationDelta(3100, 2400)).toBe('+700 ms');
+        expect(formatDurationDelta(1200, 2400)).toBe('-1.2 s');
+    });
+
+    test('Should treat zero sizes as hidden by the browser', () => {
+        const resource = (overrides: object) =>
+            toLiveResource({
+                type: 'resource',
+                resource: { type: 'js', url: 'https://a/x.js', duration: 5e6, ...overrides },
+            });
+        expect(resource({ decoded_body_size: 0, transfer_size: 0 })).toEqual(
+            expect.objectContaining({ decodedBytes: undefined, cached: false, durationMs: 5 }),
+        );
+        expect(resource({ decoded_body_size: 2048, transfer_size: 0 })).toEqual(
+            expect.objectContaining({ decodedBytes: 2048, transferBytes: 0, cached: true }),
+        );
+    });
+
+    test('Should summarize scripts and list the heaviest first', () => {
+        const resources = [
+            { url: 'a.js', type: 'js', decodedBytes: 100, transferBytes: 40, cached: false },
+            { url: 'b.js', type: 'js', decodedBytes: 300, transferBytes: 0, cached: true },
+            { url: 'c.js', type: 'js', cached: false, durationMs: 9 },
+            { url: 'd.css', type: 'css', decodedBytes: 50, transferBytes: 50, cached: false },
+        ];
+        expect(summarizeResources(resources, 'js')).toEqual({
+            count: 3,
+            decodedBytes: 400,
+            transferBytes: 40,
+            cached: 1,
+            unsized: 1,
+        });
+        expect(getHeaviestScripts(resources).map((r) => r.url)).toEqual(['b.js', 'a.js', 'c.js']);
     });
 });

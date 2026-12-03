@@ -6,6 +6,11 @@ import type { Metric } from './format';
 import {
     escapeHtml as esc,
     formatAge,
+    formatBytes,
+    formatDuration,
+    formatDurationDelta,
+    getHeaviestScripts,
+    summarizeResources,
     formatDelta,
     formatMetric,
     formatWindow,
@@ -20,9 +25,9 @@ import {
     shortSha,
 } from './format';
 import { alertIcon, externalIcon, gripIcon, minusIcon, rumIcon, spinnerIcon } from './icons';
-import type { AuditFinding, Baseline, LiveView, ViewBaseline } from './types';
+import type { AuditFinding, Baseline, LiveResource, LiveView, ViewBaseline } from './types';
 
-export type Tab = 'perf' | 'a11y' | 'session';
+export type Tab = 'perf' | 'run' | 'a11y' | 'session';
 
 export type State = {
     open: boolean;
@@ -34,6 +39,7 @@ export type State = {
     baseline: { status: 'loading' | 'ready' | 'failed'; data?: Baseline; error?: string };
     view?: LiveView;
     errorsByView: Record<string, number>;
+    resourcesByView: Record<string, LiveResource[]>;
     sessionId?: string;
     replayLink?: string;
     audit: {
@@ -46,6 +52,7 @@ export type State = {
 };
 
 export type RenderContext = {
+    devServer?: boolean;
     version: string;
     site: string;
     minSessions: number;
@@ -106,6 +113,7 @@ const header = (state: State, ctx: RenderContext) =>
 
 const TABS: Array<[Tab, string]> = [
     ['perf', 'Performance'],
+    ['run', 'Run'],
     ['a11y', 'Accessibility'],
     ['session', 'Session'],
 ];
@@ -310,12 +318,117 @@ const sessionBody = (state: State, ctx: RenderContext): string => {
     );
 };
 
+const PAGE_LOAD: Array<[string, 'loadingTimeMs' | 'ttfbMs' | 'fcpMs', keyof ViewBaseline]> = [
+    ['Loading time', 'loadingTimeMs', 'loading_time_p75_ms'],
+    ['Time to first byte', 'ttfbMs', 'ttfb_p75_ms'],
+    ['First contentful paint', 'fcpMs', 'fcp_p75_ms'],
+];
+
+const resourceRow = (label: string, resources: LiveResource[], type: string) => {
+    const summary = summarizeResources(resources, type);
+    if (!summary.count) {
+        return metricRow(label, '0', 'No files on this view yet');
+    }
+    const sized = summary.count - summary.unsized;
+    const value = sized ? formatBytes(summary.decodedBytes) : '—';
+    const parts = [`${summary.count} file${summary.count === 1 ? '' : 's'}`];
+    if (sized) {
+        parts.push(`${formatBytes(summary.transferBytes)} transferred`);
+    }
+    if (summary.cached) {
+        parts.push(`${summary.cached} cached`);
+    }
+    if (summary.unsized) {
+        parts.push(`${summary.unsized} without size`);
+    }
+    return metricRow(label, value, parts.join(' · '));
+};
+
+const fileName = (url: string) => {
+    try {
+        const { pathname } = new URL(url);
+        return pathname.split('/').filter(Boolean).pop() || pathname;
+    } catch {
+        return url;
+    }
+};
+
+const runBody = (state: State, ctx: RenderContext): string => {
+    if (state.sdk === 'missing') {
+        return sdkMissing(state);
+    }
+    const view = state.view;
+    if (state.sdk === 'starting' || !view) {
+        return `${PAGE_LOAD.map(([label]) =>
+            metricRow(label, sk(48), 'Waiting for the RUM SDK'),
+        ).join('')}<div class="note">Starting… The RUM SDK hasn’t reported this view yet.</div>`;
+    }
+
+    const fullLoad = view.loadingType !== 'route_change';
+    const viewBaseline = getCurrentViewBaseline(state, ctx);
+    let html = '<div class="ttl" style="padding-top:6px">Page load</div>';
+    for (const [label, key, baseKey] of PAGE_LOAD) {
+        const live = view[key];
+        const base = fullLoad ? (viewBaseline?.[baseKey] as number | undefined) : undefined;
+        if (!fullLoad && key !== 'loadingTimeMs') {
+            html += metricRow(label, '—', 'Measured on full page loads');
+            continue;
+        }
+        const sub =
+            base !== undefined
+                ? `prod p75 ${formatDuration(base)}`
+                : fullLoad
+                  ? 'No baseline'
+                  : 'In-app navigation; baseline covers full page loads';
+        if (live === undefined) {
+            html += metricRow(label, sk(48), sub);
+            continue;
+        }
+        const end =
+            base !== undefined
+                ? `<span class="pill ${getSeverity(live, base)}">${formatDurationDelta(live, base)}</span>`
+                : '';
+        html += metricRow(label, formatDuration(live), sub, end);
+    }
+
+    const resources = state.resourcesByView[view.id] ?? [];
+    html += '<div class="ttl" style="padding-top:10px">Scripts and styles</div>';
+    html += resourceRow('JavaScript', resources, 'js') + resourceRow('CSS', resources, 'css');
+
+    const heaviest = getHeaviestScripts(resources);
+    if (heaviest.length) {
+        html += `<div class="sub attr">${heaviest
+            .map(
+                (resource) =>
+                    `<span title="${esc(resource.url)}">${code(fileName(resource.url))}</span> · ${
+                        resource.decodedBytes !== undefined
+                            ? formatBytes(resource.decodedBytes)
+                            : 'size hidden'
+                    }${resource.durationMs !== undefined ? ` · ${formatDuration(resource.durationMs)}` : ''}${
+                        resource.cached ? ' · cached' : ''
+                    }`,
+            )
+            .join('<br>')}</div>`;
+    }
+    if (resources.some((resource) => resource.decodedBytes === undefined)) {
+        html +=
+            '<div class="note">Some sizes are hidden: the browser only reports them for cross-origin files sent with a Timing-Allow-Origin header.</div>';
+    }
+    if (ctx.devServer) {
+        html +=
+            '<div class="note">Dev server: modules are served unbundled, so file counts and sizes don’t match a production build.</div>';
+    }
+    return html;
+};
+
 export const renderPanel = (state: State, ctx: RenderContext): string => {
     const body =
         state.tab === 'perf'
             ? perfBody(state, ctx)
-            : state.tab === 'a11y'
-              ? a11yBody(state, ctx)
-              : sessionBody(state, ctx);
+            : state.tab === 'run'
+              ? runBody(state, ctx)
+              : state.tab === 'a11y'
+                ? a11yBody(state, ctx)
+                : sessionBody(state, ctx);
     return `<div class="pn" role="dialog" aria-label="RUM preview">${header(state, ctx)}${tabs(state.tab)}<div class="body" role="tabpanel">${body}</div></div>`;
 };

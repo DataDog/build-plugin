@@ -6,7 +6,9 @@ import type {
     AuditFinding,
     AxeViolation,
     Baseline,
+    LiveResource,
     LiveView,
+    RumResourceEventLike,
     RumViewEventLike,
     ViewBaseline,
 } from './types';
@@ -106,6 +108,9 @@ export const toLiveView = (event: RumViewEventLike): LiveView => {
         lcpMs: toMs(view.largest_contentful_paint),
         inpMs: toMs(view.interaction_to_next_paint),
         cls: view.cumulative_layout_shift,
+        loadingTimeMs: toMs(view.loading_time),
+        ttfbMs: toMs(view.first_byte),
+        fcpMs: toMs(view.first_contentful_paint),
         lcpTarget: perf?.lcp?.target_selector,
         lcpResource: perf?.lcp?.resource_url,
         inpTarget: perf?.inp?.target_selector,
@@ -202,3 +207,74 @@ export const diffAudits = (
 // LCP that will never arrive: the SDK skips it on in-app navigations.
 export const isLcpUnavailable = (view: LiveView | undefined): boolean =>
     !!view && view.lcpMs === undefined && view.loadingType === 'route_change';
+
+export const formatDuration = (ms: number): string =>
+    ms >= 1000 ? `${trimZero((ms / 1000).toFixed(1))} s` : `${Math.round(ms)} ms`;
+
+export const formatDurationDelta = (live: number, base: number): string => {
+    const diff = live - base;
+    const sign = diff < 0 ? '-' : '+';
+    return `${sign}${formatDuration(Math.abs(diff))}`;
+};
+
+export const formatBytes = (bytes: number): string => {
+    if (bytes < 1024) {
+        return `${bytes} B`;
+    }
+    if (bytes < 1024 * 1024) {
+        const kb = bytes / 1024;
+        return `${kb < 100 ? trimZero(kb.toFixed(1)) : Math.round(kb)} KB`;
+    }
+    return `${trimZero((bytes / (1024 * 1024)).toFixed(2))} MB`;
+};
+
+export const toLiveResource = (event: RumResourceEventLike): LiveResource => {
+    const { resource } = event;
+    const decoded = resource.decoded_body_size ?? resource.size;
+    // Resource Timing reports 0 for sizes it hides from cross-origin pages.
+    const sizesKnown = !!decoded || !!resource.encoded_body_size || !!resource.transfer_size;
+    return {
+        url: resource.url ?? '',
+        type: resource.type ?? 'other',
+        durationMs: resource.duration === undefined ? undefined : resource.duration / NS_PER_MS,
+        decodedBytes: sizesKnown ? decoded : undefined,
+        transferBytes: sizesKnown ? resource.transfer_size : undefined,
+        cached:
+            resource.delivery_type === 'cache' ||
+            (sizesKnown && resource.transfer_size === 0 && !!decoded),
+    };
+};
+
+export type ResourceSummary = {
+    count: number;
+    decodedBytes: number;
+    transferBytes: number;
+    cached: number;
+    // Files whose sizes the browser hid.
+    unsized: number;
+};
+
+export const summarizeResources = (resources: LiveResource[], type: string): ResourceSummary =>
+    resources
+        .filter((resource) => resource.type === type)
+        .reduce<ResourceSummary>(
+            (summary, resource) => ({
+                count: summary.count + 1,
+                decodedBytes: summary.decodedBytes + (resource.decodedBytes ?? 0),
+                transferBytes: summary.transferBytes + (resource.transferBytes ?? 0),
+                cached: summary.cached + (resource.cached ? 1 : 0),
+                unsized: summary.unsized + (resource.decodedBytes === undefined ? 1 : 0),
+            }),
+            { count: 0, decodedBytes: 0, transferBytes: 0, cached: 0, unsized: 0 },
+        );
+
+// Biggest scripts first; by duration when the browser hides sizes.
+export const getHeaviestScripts = (resources: LiveResource[], count = 5): LiveResource[] =>
+    resources
+        .filter((resource) => resource.type === 'js')
+        .sort(
+            (a, b) =>
+                (b.decodedBytes ?? -1) - (a.decodedBytes ?? -1) ||
+                (b.durationMs ?? 0) - (a.durationMs ?? 0),
+        )
+        .slice(0, count);

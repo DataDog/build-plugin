@@ -7,6 +7,11 @@ export type ViewBaseline = {
     lcp_p75_ms?: number;
     inp_p75_ms?: number;
     cls_p75?: number;
+    // Initial page loads only.
+    loading_time_p75_ms?: number;
+    ttfb_p75_ms?: number;
+    fcp_p75_ms?: number;
+    initial_loads?: number;
     lighthouse?: {
         a11y?: number;
         // Absent when the production report couldn't be read; the widget then shows the score only.
@@ -34,6 +39,9 @@ export type RumViewEventLike = {
         name?: string;
         url?: string;
         loading_type?: string;
+        loading_time?: number;
+        first_byte?: number;
+        first_contentful_paint?: number;
         largest_contentful_paint?: number;
         interaction_to_next_paint?: number;
         cumulative_layout_shift?: number;
@@ -46,6 +54,32 @@ export type RumViewEventLike = {
     };
 };
 
+// The subset of a RUM resource event the widget reads. Durations are in nanoseconds.
+export type RumResourceEventLike = {
+    type: 'resource';
+    view?: { id?: string };
+    resource: {
+        type?: string;
+        url?: string;
+        duration?: number;
+        size?: number;
+        encoded_body_size?: number;
+        decoded_body_size?: number;
+        transfer_size?: number;
+        delivery_type?: string;
+    };
+};
+
+export type LiveResource = {
+    url: string;
+    type: string;
+    durationMs?: number;
+    // Undefined when the browser hides sizes (cross-origin without Timing-Allow-Origin).
+    decodedBytes?: number;
+    transferBytes?: number;
+    cached: boolean;
+};
+
 export type LiveView = {
     id: string;
     name: string;
@@ -54,6 +88,9 @@ export type LiveView = {
     lcpMs?: number;
     inpMs?: number;
     cls?: number;
+    loadingTimeMs?: number;
+    ttfbMs?: number;
+    fcpMs?: number;
     lcpTarget?: string;
     lcpResource?: string;
     inpTarget?: string;
@@ -92,4 +129,6 @@ export type PreviewWidgetRuntimeConfig = {
     loadAxe: () => Promise<AxeLike>;
     // How long to wait for the RUM SDK before showing "SDK not found".
     sdkTimeoutMs?: number;
+    // Set by dev servers that serve unbundled modules, so the Run tab can say sizes aren't representative.
+    devServer?: boolean;
 };
