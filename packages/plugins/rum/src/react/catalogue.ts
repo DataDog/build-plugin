@@ -5,21 +5,33 @@
 import { createHash } from 'crypto';
 
 import { BUILD_ID_LENGTH, CATALOGUE_SCHEMA_VERSION } from './constants';
-import type { Catalogue, ModuleEntries } from './types';
+import { flattenRoutes } from './routes';
+import type { ModuleRoute, RouteComponentRef } from './routes';
+import type { Catalogue, CatalogueRoute, ModuleEntries } from './types';
 
 type CatalogueHeader = { service: string; version: string; namespace: string; plugin: string };
+
+// A module's routes, with the module ID each import source resolved to.
+export type ModuleRoutes = { routes: ModuleRoute[]; sources: Map<string, string> };
 
 // Collects each module's entries as modules are transformed. A module transformed again (watch
 // mode) replaces its previous entries.
 export class CatalogueBuilder {
     private readonly modules = new Map<string, ModuleEntries>();
+    private readonly routes = new Map<string, ModuleRoutes>();
 
-    set(moduleId: string, entries: ModuleEntries) {
+    set(moduleId: string, entries: ModuleEntries, routes?: ModuleRoutes) {
         this.modules.set(moduleId, entries);
+        if (routes) {
+            this.routes.set(moduleId, routes);
+        } else {
+            this.routes.delete(moduleId);
+        }
     }
 
     delete(moduleId: string) {
         this.modules.delete(moduleId);
+        this.routes.delete(moduleId);
     }
 
     get componentCount() {
@@ -41,10 +53,11 @@ export class CatalogueBuilder {
         all.components.sort(byId);
         all.hooks.sort(byId);
         all.contexts.sort(byId);
+        const routes = this.buildRoutes(new Set(all.components.map((component) => component.id)));
 
         // The build ID is the hash of everything that resolution depends on, so identical builds
         // share it and any change to the catalogue gives a new one.
-        const body = { ...header, schema: CATALOGUE_SCHEMA_VERSION, ...all };
+        const body = { ...header, schema: CATALOGUE_SCHEMA_VERSION, ...all, routes };
         const buildId = createHash('sha256')
             .update(JSON.stringify(body))
             .digest('hex')
@@ -58,6 +71,7 @@ export class CatalogueBuilder {
             namespace: header.namespace,
             plugin: header.plugin,
             ...all,
+            routes,
         };
     }
 
@@ -72,4 +86,53 @@ export class CatalogueBuilder {
         }
         return [...keysById.entries()].filter(([, keys]) => keys.size > 1).map(([id]) => id);
     }
+
+    // Leaf routes, sorted by path, each candidate list resolved to its first catalogued component.
+    private buildRoutes(componentIds: Set<string>): CatalogueRoute[] {
+        const byKey = new Map<string, CatalogueRoute>();
+        for (const { routes, sources } of this.routes.values()) {
+            const resolve = (ref: RouteComponentRef) => {
+                if ('id' in ref) {
+                    return componentIds.has(ref.id) ? ref.id : undefined;
+                }
+                const moduleId = sources.get(ref.source);
+                return moduleId ? this.findExport(moduleId, ref.imported) : undefined;
+            };
+            for (const flat of flattenRoutes(routes)) {
+                const ids = flat.chain.map((candidates) =>
+                    candidates.map(resolve).find((id) => id !== undefined),
+                );
+                const route: CatalogueRoute = {
+                    path: flat.path,
+                    chain: ids.filter((id): id is string => id !== undefined),
+                    ...(flat.lazy && { lazy: true }),
+                    ...(ids[ids.length - 1] === undefined && { unresolved: true }),
+                };
+                byKey.set(JSON.stringify(route), route);
+            }
+        }
+        return [...byKey.values()].sort(
+            (a, b) =>
+                a.path.localeCompare(b.path) || a.chain.join(',').localeCompare(b.chain.join(',')),
+        );
+    }
+
+    // The component a module exports under `name`, else its component of that name.
+    private findExport(moduleId: string, name: string): string | undefined {
+        const components = this.modules.get(moduleId)?.components ?? [];
+        const exported = components.find((component) => component.export === name);
+        if (exported || name === 'default') {
+            return exported?.id;
+        }
+        return components.find((component) => component.name === name)?.id;
+    }
 }
+
+// Route leaf components, flagged as pages on their stamps.
+export const getPageIds = (catalogue: Catalogue): string[] => [
+    ...new Set(
+        catalogue.routes
+            .filter((route) => !route.unresolved && route.chain.length)
+            .map((route) => route.chain[route.chain.length - 1]),
+    ),
+];

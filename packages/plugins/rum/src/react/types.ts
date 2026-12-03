@@ -70,6 +70,16 @@ export type ModuleEntries = {
     contexts: CatalogueSymbol[];
 };
 
+// A leaf route: its full path pattern and the components it renders, from the root route down.
+export type CatalogueRoute = {
+    path: string;
+    chain: string[];
+    // The route, or one above it, loads its component lazily.
+    lazy?: true;
+    // The leaf route's own component couldn't be resolved: the chain ends above it.
+    unresolved?: true;
+};
+
 export type Catalogue = {
     schema: number;
     build_id: string;
@@ -80,6 +90,7 @@ export type Catalogue = {
     components: CatalogueComponent[];
     hooks: CatalogueSymbol[];
     contexts: CatalogueSymbol[];
+    routes: CatalogueRoute[];
 };
 
 // A component's or hook's code in an emitted chunk: `[start, end, id]`, as UTF-16 offsets into the

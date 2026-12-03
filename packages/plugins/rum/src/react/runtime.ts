@@ -8,6 +8,7 @@ import {
     REACT_BUILD_GLOBAL,
     REACT_RUNTIME_GLOBAL,
     REACT_RUNTIME_VERSION,
+    STAMP_FLAG_PAGE,
 } from './constants';
 
 /**
@@ -18,7 +19,8 @@ import {
  * defines the runtime, later chunks only register their build.
  *
  * Runtime contract (`$dd_rc`):
- * - `s(target, id, flags)` stamps a component, hook or context with its ID and returns it;
+ * - `s(target, id, flags)` stamps a component, hook or context with its ID and returns it, adding
+ *   the page flag to the route leaf components registered with `addPages(ids)` by the snippet;
  * - `r(id)` / `i(id, hookId, kind)` push a context (a component render, a function created in a
  *   component or hook) and return a token; `o(token)` pops back to below it. `kind` marks effect
  *   callbacks and class `render` methods;
@@ -38,7 +40,7 @@ import {
  *   `{ bodies: {id: [count, ms]}, effects: {id: [passiveRuns, passiveMs, layoutRuns, layoutMs]},
  *   window?: [start, end] }`. Times are self times: nested timed frames are excluded.
  */
-export const getReactRuntimeSnippet = (buildId: string): string => `
+export const getReactRuntimeSnippet = (buildId: string, pageIds: string[] = []): string => `
 var g = globalThis;
 if (!g.${REACT_RUNTIME_GLOBAL}) {
     var contexts = [];
@@ -52,6 +54,8 @@ if (!g.${REACT_RUNTIME_GLOBAL}) {
         inherited.push(isInherited ? 1 : 0);
         return contexts.length;
     };
+    // Route leaf components of every build on the page, flagged as pages when stamped.
+    var pages = {};
     var commitListeners = [];
     var renderers = [];
     var recordRenderer = function (renderer, id) {
@@ -199,11 +203,17 @@ if (!g.${REACT_RUNTIME_GLOBAL}) {
         },
         s: function (target, id, flags) {
             if (target && (typeof target === 'function' || typeof target === 'object')) {
+                var f = (flags || 0) | (pages[id] === 1 ? ${STAMP_FLAG_PAGE} : 0);
                 try {
-                    Object.defineProperty(target, '$dd', { value: { id: id, f: flags || 0 }, configurable: true });
+                    Object.defineProperty(target, '$dd', { value: { id: id, f: f }, configurable: true });
                 } catch (e) {}
             }
             return target;
+        },
+        addPages: function (ids) {
+            for (var i = 0; i < ids.length; i++) {
+                pages[ids[i]] = 1;
+            }
         },
         r: function (id) {
             var token = push(id);
@@ -272,7 +282,12 @@ if (!g.${REACT_RUNTIME_GLOBAL}) {
         }
     };
 }
-var r = g.${REACT_BUILD_GLOBAL} || (g.${REACT_BUILD_GLOBAL} = { version: 1, buildId: undefined, builds: [] });
+${
+    pageIds.length
+        ? `if (g.${REACT_RUNTIME_GLOBAL}.addPages) { g.${REACT_RUNTIME_GLOBAL}.addPages(${JSON.stringify(pageIds)}); }
+`
+        : ''
+}var r = g.${REACT_BUILD_GLOBAL} || (g.${REACT_BUILD_GLOBAL} = { version: 1, buildId: undefined, builds: [] });
 if (r.builds.indexOf(${JSON.stringify(buildId)}) === -1) { r.builds.push(${JSON.stringify(buildId)}); }
 if (!r.buildId) { r.buildId = ${JSON.stringify(buildId)}; }
 `;

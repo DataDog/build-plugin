@@ -15,6 +15,8 @@ import {
 } from './constants';
 import { computeSymbolId, getSymbolKey } from './ids';
 import { Instrumenter } from './instrument';
+import { ROUTES_QUICK_CHECK_RX, RouteDetector } from './routes';
+import type { ModuleRoute } from './routes';
 import type {
     CatalogueComponent,
     CatalogueSymbol,
@@ -65,9 +67,11 @@ export type TransformInput = {
 };
 
 export type TransformOutput = {
+    // The input code when only routes were found.
     code: string;
     map: SourceMap;
     entries: ModuleEntries;
+    routes: ModuleRoute[];
 };
 
 type Site =
@@ -100,7 +104,12 @@ export const getRuntimeModuleCode = () => `export default ${RUNTIME_OR_NOOP};\n`
  */
 export function transformModule(input: TransformInput): TransformOutput | undefined {
     const asyncContext = input.asyncContext === true && input.instrument !== false;
-    if (!QUICK_CHECK_RX.test(input.code) && !(asyncContext && ASYNC_RX.test(input.code))) {
+    const mayDeclareRoutes = ROUTES_QUICK_CHECK_RX.test(input.code);
+    if (
+        !QUICK_CHECK_RX.test(input.code) &&
+        !mayDeclareRoutes &&
+        !(asyncContext && ASYNC_RX.test(input.code))
+    ) {
         return undefined;
     }
 
@@ -113,6 +122,7 @@ export function transformModule(input: TransformInput): TransformOutput | undefi
     const detector = new Detector(input, types);
     detector.visit(ast.program, []);
     detector.finish();
+    const routes = mayDeclareRoutes ? detectRoutes(ast.program, types, detector) : [];
 
     const s = new MagicString(input.code);
     if (input.instrument !== false) {
@@ -123,7 +133,14 @@ export function transformModule(input: TransformInput): TransformOutput | undefi
     // Modules with no component, hook or context, and nothing to instrument (with asyncContext,
     // modules with async functions are instrumented even without components).
     if (detector.sites.length === 0 && !s.hasChanged()) {
-        return undefined;
+        return routes.length
+            ? {
+                  code: input.code,
+                  map: s.generateMap({ source: input.absolutePath }),
+                  entries: detector.entries,
+                  routes,
+              }
+            : undefined;
     }
 
     const prologueAt = ast.program.directives.length
@@ -153,7 +170,18 @@ export function transformModule(input: TransformInput): TransformOutput | undefi
         code: s.toString(),
         map: s.generateMap({ hires: true, source: input.absolutePath, includeContent: true }),
         entries: detector.entries,
+        routes,
     };
+}
+
+function detectRoutes(program: t.Program, types: BabelTypesModule, detector: Detector) {
+    const componentIds = new Map<string, string>();
+    for (const component of detector.entries.components) {
+        if (!componentIds.has(component.name)) {
+            componentIds.set(component.name, component.id);
+        }
+    }
+    return new RouteDetector(types, componentIds, detector.jsxCallees).detect(program);
 }
 
 type Candidate = {
@@ -176,7 +204,7 @@ class Detector {
     // Components and hooks by node, for the instrumentation pass.
     readonly owners = new Map<t.Node, { kind: 'component' | 'class' | 'hook'; id: string }>();
 
-    private readonly jsxCallees = new Set<string>(['createElement']);
+    readonly jsxCallees = new Set<string>(['createElement']);
     private readonly containers: (string | undefined)[] = [];
     private readonly usedNames = new Map<string, number>();
     private anonymousDefaultCount = 0;

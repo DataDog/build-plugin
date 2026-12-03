@@ -10,9 +10,11 @@ import type { SourceMapInput } from '@jridgewell/trace-mapping';
 import fs from 'fs';
 import path from 'path';
 
-import { CatalogueBuilder } from './catalogue';
+import { CatalogueBuilder, getPageIds } from './catalogue';
+import type { ModuleRoutes } from './catalogue';
 import { PLUGIN_NAME, RESOLVED_RUNTIME_MODULE_ID, RUNTIME_MODULE_ID } from './constants';
 import { buildRanges } from './ranges';
+import type { ModuleRoute } from './routes';
 import { getReactRuntimeSnippet } from './runtime';
 import { getRuntimeModuleCode, transformModule } from './transform';
 import type { PositionMapper } from './transform';
@@ -59,7 +61,7 @@ export const getReactPlugin = (options: ReactOptionsWithDefaults, context: Globa
         },
         transform: {
             filter: { id: { include: options.include, exclude: options.exclude } },
-            handler(code, id) {
+            async handler(code, id) {
                 repositoryRoot ??= getRepositoryRoot(context.buildRoot) ?? context.buildRoot;
                 try {
                     const appPackage = getPackageName(path.join(context.buildRoot, 'index.js'));
@@ -78,8 +80,11 @@ export const getReactPlugin = (options: ReactOptionsWithDefaults, context: Globa
                         builder.delete(id);
                         return null;
                     }
-                    builder.set(id, result.entries);
-                    return { code: result.code, map: result.map };
+                    const routes = result.routes.length
+                        ? await resolveRouteSources(this, result.routes, id)
+                        : undefined;
+                    builder.set(id, result.entries, routes);
+                    return result.code === code ? null : { code: result.code, map: result.map };
                 } catch (error) {
                     log.error(`React component instrumentation failed in ${id}: ${error}`, {
                         forward: true,
@@ -102,7 +107,7 @@ export const getReactPlugin = (options: ReactOptionsWithDefaults, context: Globa
                 `${JSON.stringify(final, null, 2)}\n`,
             );
             log.info(
-                `React catalogue ${final.build_id}: ${final.components.length} components, ${final.hooks.length} hooks, ${final.contexts.length} contexts`,
+                `React catalogue ${final.build_id}: ${final.components.length} components, ${final.hooks.length} hooks, ${final.contexts.length} contexts, ${final.routes.length} routes`,
             );
 
             const intakeUrl = getDDEnvValue('REACT_CATALOGUE_INTAKE_URL');
@@ -150,9 +155,73 @@ export const getReactPlugin = (options: ReactOptionsWithDefaults, context: Globa
         // Evaluated when chunks are rendered, after every module is transformed. Chunks that load
         // after the page (lazy routes, the SDK's lazy chunks) find the runtime already defined.
         getRuntimeSnippet: (chunk?: ChunkInfo) =>
-            chunk?.isInitial === false ? '' : getReactRuntimeSnippet(getCatalogue().build_id),
+            chunk?.isInitial === false
+                ? ''
+                : getReactRuntimeSnippet(getCatalogue().build_id, getPageIds(getCatalogue())),
     };
 };
+
+type ResolveContext = {
+    resolve?: (source: string, importer: string) => Promise<{ id: string } | null | undefined>;
+};
+
+const RESOLVE_EXTENSIONS = ['.tsx', '.ts', '.jsx', '.js', '.mjs', '.cjs'];
+
+// Resolves the import sources route components reference to module IDs, with the bundler's
+// resolver when the hook context has one (Rollup, Vite), else relative paths on disk.
+async function resolveRouteSources(
+    ctx: unknown,
+    routes: ModuleRoute[],
+    importer: string,
+): Promise<ModuleRoutes> {
+    const sourceSet = new Set<string>();
+    const collect = (route: ModuleRoute) => {
+        for (const ref of route.components) {
+            if ('source' in ref) {
+                sourceSet.add(ref.source);
+            }
+        }
+        route.children.forEach(collect);
+    };
+    routes.forEach(collect);
+
+    const { resolve } = ctx as ResolveContext;
+    const sources = new Map<string, string>();
+    await Promise.all(
+        [...sourceSet].map(async (source) => {
+            let resolved: string | undefined;
+            try {
+                resolved = (await resolve?.call(ctx, source, importer))?.id;
+            } catch {
+                resolved = undefined;
+            }
+            resolved ??= resolveOnDisk(source, stripQuery(importer));
+            if (resolved) {
+                sources.set(source, resolved);
+            }
+        }),
+    );
+    return { routes, sources };
+}
+
+function resolveOnDisk(source: string, importer: string): string | undefined {
+    if (!source.startsWith('.')) {
+        return undefined;
+    }
+    const base = path.resolve(path.dirname(importer), source);
+    const candidates = [
+        base,
+        ...RESOLVE_EXTENSIONS.map((extension) => `${base}${extension}`),
+        ...RESOLVE_EXTENSIONS.map((extension) => path.join(base, `index${extension}`)),
+    ];
+    return candidates.find((candidate) => {
+        try {
+            return fs.statSync(candidate).isFile();
+        } catch {
+            return false;
+        }
+    });
+}
 
 // Maps positions in the code the transform receives back to the original source, through the
 // source map of the earlier transforms when the bundler exposes it.
