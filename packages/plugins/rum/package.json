@@ -39,11 +39,32 @@
     "dependencies": {
         "@datadog/js-instrumentation-wasm": "1.1.0",
         "@dd/core": "workspace:*",
+        "@dd/live-debugger-plugin": "workspace:*",
+        "@jridgewell/trace-mapping": "0.3.31",
         "chalk": "2.3.1"
     },
     "devDependencies": {
+        "@babel/parser": "7.24.5",
+        "@babel/types": "7.24.5",
         "@datadog/browser-rum": "6.26.0",
         "@datadog/browser-rum-core": "6.26.0",
+        "magic-string": "0.30.21",
         "typescript": "5.4.3"
+    },
+    "peerDependencies": {
+        "@babel/parser": "^7.24.5",
+        "@babel/types": "^7.24.5",
+        "magic-string": "^0.30.0"
+    },
+    "peerDependenciesMeta": {
+        "@babel/parser": {
+            "optional": true
+        },
+        "@babel/types": {
+            "optional": true
+        },
+        "magic-string": {
+            "optional": true
+        }
     }
 }

@@ -4,6 +4,7 @@
 
 import { InjectPosition, type ToInjectItem } from '@dd/core/types';
 import {
+    isInitialChunk,
     prepareInjections,
     processDistantFile,
     processLocalFile,
@@ -168,5 +169,34 @@ describe('Injection Plugin Helpers', () => {
                 processDistantFile('https://example.com/delayed-distant-file.js', 1),
             ).rejects.toThrow('Timeout');
         });
+    });
+});
+
+// Outside the suite above, whose `beforeEach` sets up a request mock for every test.
+describe('Injection Plugin Helpers: isInitialChunk', () => {
+    const chunk = (fileName: string, isEntry: boolean, imports: string[] = []) => ({
+        fileName,
+        isEntry,
+        imports,
+    });
+    const chunks = Object.fromEntries(
+        [
+            chunk('index.js', true, ['vendor.js']),
+            chunk('vendor.js', false, ['runtime.js']),
+            chunk('runtime.js', false),
+            // Imported dynamically only: loads after the page.
+            chunk('lazy.js', false, ['index.js', 'shared.js']),
+            chunk('shared.js', false),
+        ].map((node) => [node.fileName, node]),
+    );
+
+    test.each([
+        ['index.js', true],
+        ['vendor.js', true],
+        ['runtime.js', true],
+        ['lazy.js', false],
+        ['shared.js', false],
+    ])('should tell whether %s loads with the page', (fileName, expected) => {
+        expect(isInitialChunk(chunks[fileName], chunks)).toBe(expected);
     });
 });

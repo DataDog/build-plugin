@@ -136,16 +136,22 @@ export const getXpackPlugin =
 
                         const fileName = base;
                         // Resolve static and per-chunk content in one pass.
-                        const banner = getContentToInject(contentsToInject, InjectPosition.BEFORE, {
+                        const chunkInfo = {
                             sourceOrHash: chunkSource,
                             fileName,
                             isEntry,
-                        });
-                        const footer = getContentToInject(contentsToInject, InjectPosition.AFTER, {
-                            sourceOrHash: chunkSource,
-                            fileName,
-                            isEntry,
-                        });
+                            isInitial: isEntry,
+                        };
+                        const banner = getContentToInject(
+                            contentsToInject,
+                            InjectPosition.BEFORE,
+                            chunkInfo,
+                        );
+                        const footer = getContentToInject(
+                            contentsToInject,
+                            InjectPosition.AFTER,
+                            chunkInfo,
+                        );
 
                         if (banner === '' && footer === '') {
                             continue;

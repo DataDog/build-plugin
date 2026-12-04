@@ -10,6 +10,7 @@ import type { RumInitConfiguration, RumPublicApi } from './browserSdkTypes';
 import { CONFIG_KEY, PLUGIN_NAME } from './constants';
 import { getSourceCodeContextSnippet } from './getSourceCodeContextSnippet';
 import { getPrivacyPlugin } from './privacy';
+import { getReactPlugin } from './react';
 import { getInjectionValue } from './sdk';
 import type { RumOptions, RumOptionsWithSdk } from './types';
 import { validateOptions } from './validate';
@@ -75,6 +76,19 @@ export const getPlugins: GetPlugins = ({ options, context }) => {
         });
         const privacyPlugin = getPrivacyPlugin(validatedOptions.privacy, context);
         plugins.push(privacyPlugin);
+    }
+
+    if (validatedOptions.react) {
+        const react = getReactPlugin(validatedOptions.react, context);
+        // Top of every chunk that loads with the page, so the runtime exists before react-dom and
+        // the first component module evaluate.
+        context.inject({
+            type: 'code',
+            position: InjectPosition.BEFORE,
+            injectIntoAllChunks: true,
+            value: react.getRuntimeSnippet,
+        });
+        plugins.push(react.plugin);
     }
 
     return plugins;

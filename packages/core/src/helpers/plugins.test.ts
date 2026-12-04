@@ -142,6 +142,21 @@ describe('plugins', () => {
                 result: false,
             },
             {
+                description: 'true with the React catalogue',
+                input: { ...pluginOptions, rum: { react: {} } },
+                result: true,
+            },
+            {
+                description: 'false with the React catalogue disabled',
+                input: { ...pluginOptions, rum: { react: { enable: false } } },
+                result: false,
+            },
+            {
+                description: 'false if disabled globaly with the React catalogue',
+                input: { ...pluginOptions, enableGit: false, rum: { react: {} } },
+                result: false,
+            },
+            {
                 description: 'false if disabled globaly with sourcemaps',
                 input: {
                     ...pluginOptions,

@@ -132,6 +132,9 @@ export type ChunkInfo = {
     sourceOrHash: string;
     fileName: string;
     isEntry: boolean;
+    // Loaded with the page: an entry, or a chunk an entry imports statically. Undefined when the
+    // bundler doesn't expose its chunk graph.
+    isInitial?: boolean;
 };
 
 // Static string, lazy async loader (e.g. file fetch), or per-chunk code generator.

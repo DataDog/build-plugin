@@ -10,7 +10,12 @@ import MagicString from 'magic-string';
 import path from 'path';
 import type { RenderedChunk } from 'rollup';
 
-import { getContentToInject, isFileSupported, warnUnsupportedFile } from './helpers';
+import {
+    getContentToInject,
+    isFileSupported,
+    isInitialChunk,
+    warnUnsupportedFile,
+} from './helpers';
 import type { ContentsToInject } from './types';
 
 // Use "INJECTED_FILE" so it get flagged by isInjectionFile().
@@ -26,23 +31,34 @@ export const getRollupPlugin = (
             // Keep BEFORE and AFTER injections in their requested positions even when another
             // plugin, such as Terser, transforms or reorders the chunk.
             order: 'post',
-            handler(code, chunk: RenderedChunk) {
+            handler(
+                code,
+                chunk: RenderedChunk,
+                _options,
+                meta?: { chunks?: Record<string, RenderedChunk> },
+            ) {
                 const { base, ext } = path.parse(chunk.fileName);
                 if (!isFileSupported(ext)) {
                     warnUnsupportedFile(log, ext, base);
                     return null;
                 }
 
-                const banner = getContentToInject(contentsToInject, InjectPosition.BEFORE, {
+                const chunkInfo = {
                     sourceOrHash: code,
                     fileName: chunk.fileName,
                     isEntry: chunk.isEntry,
-                });
-                const footer = getContentToInject(contentsToInject, InjectPosition.AFTER, {
-                    sourceOrHash: code,
-                    fileName: chunk.fileName,
-                    isEntry: chunk.isEntry,
-                });
+                    isInitial: meta?.chunks ? isInitialChunk(chunk, meta.chunks) : undefined,
+                };
+                const banner = getContentToInject(
+                    contentsToInject,
+                    InjectPosition.BEFORE,
+                    chunkInfo,
+                );
+                const footer = getContentToInject(
+                    contentsToInject,
+                    InjectPosition.AFTER,
+                    chunkInfo,
+                );
 
                 if (!banner && !footer) {
                     return null;

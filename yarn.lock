@@ -2202,12 +2202,28 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@dd/rum-plugin@workspace:packages/plugins/rum"
   dependencies:
+    "@babel/parser": "npm:7.24.5"
+    "@babel/types": "npm:7.24.5"
     "@datadog/browser-rum": "npm:6.26.0"
     "@datadog/browser-rum-core": "npm:6.26.0"
     "@datadog/js-instrumentation-wasm": "npm:1.1.0"
     "@dd/core": "workspace:*"
+    "@dd/live-debugger-plugin": "workspace:*"
+    "@jridgewell/trace-mapping": "npm:0.3.31"
     chalk: "npm:2.3.1"
+    magic-string: "npm:0.30.21"
     typescript: "npm:5.4.3"
+  peerDependencies:
+    "@babel/parser": ^7.24.5
+    "@babel/types": ^7.24.5
+    magic-string: ^0.30.0
+  peerDependenciesMeta:
+    "@babel/parser":
+      optional: true
+    "@babel/types":
+      optional: true
+    magic-string:
+      optional: true
   languageName: unknown
   linkType: soft
 
