@@ -31,8 +31,8 @@ export const SYMBOL_TABLE_PATH_ENV = 'DD_LIVE_DEBUGGER_SYMBOLS_PATH';
 // Intake that the symbol table is uploaded to.
 export const SYMBOL_TABLE_INTAKE_SUBDOMAIN = 'debugger-intake';
 export const SYMBOL_TABLE_INTAKE_PATH = 'api/v2/debugger';
-// The intake accepts up to 50 MiB per request. Keep room for the request's event part.
-export const SYMBOL_TABLE_MAX_PART_BYTES = 50 * 1024 * 1024 - 64 * 1024;
+// Keep each compressed symbol table file at or below 1 MiB.
+export const SYMBOL_TABLE_MAX_PART_BYTES = 1024 * 1024;
 
 export const DEFAULT_FILE_EXTENSIONS = [
     '.js',
