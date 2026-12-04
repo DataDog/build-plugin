@@ -1,0 +1,7 @@
+{
+    "name": "@tests/reexport_project",
+    "private": true,
+    "license": "MIT",
+    "author": "Datadog",
+    "sideEffects": ["./mixed.js"]
+}

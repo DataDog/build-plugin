@@ -35,6 +35,7 @@ export const getXpackPlugin =
         // Common surface of Webpack's and Rspack's graphs.
         type ModuleGraph = {
             getModule(dependency: Dependency): (Module & { rootModule?: Module }) | null;
+            getConnection(dependency: Dependency): object | null | undefined;
         };
         type ChunkGraph = {
             getChunkModules(chunk: Chunk): Module[];
@@ -403,15 +404,36 @@ export const getXpackPlugin =
             // Edges as shipped: after optimizations re-targeted imports
             // and dropped the modules (side-effect-free barrels) that no chunk contains.
             const timeShipped = log.time('building shipped dependencies');
+            const getShippedTarget = (dep: Dependency): Module | undefined => {
+                // Re-exports removed by tree-shaking are inactive in every runtime.
+                const connection = moduleGraph.getConnection(dep);
+                // Absent from older Rspack versions.
+                if (
+                    connection &&
+                    'getActiveState' in connection &&
+                    typeof connection.getActiveState === 'function' &&
+                    connection.getActiveState(undefined) === false
+                ) {
+                    return undefined;
+                }
+                const target = moduleGraph.getModule(dep);
+                // Imports of a concatenation's root get re-targeted to the concatenation.
+                const mod = target?.rootModule || target;
+                if (!mod || !shippedModules.has(mod.identifier())) {
+                    return undefined;
+                }
+                // Federation resolves a shared module before its consumer runs,
+                // even when its fallback sits in an async block, so we go through it.
+                if ('type' in mod && mod.type === 'consume-shared-module') {
+                    const fallbacks = getAllDependencies(mod).map(getShippedTarget);
+                    return fallbacks.find(Boolean);
+                }
+                return mod;
+            };
             const getShippedIdentifiers = (deps: Dependency[], moduleIdentifier: string) => {
                 const identifiers: Set<string> = new Set();
                 for (const dep of deps) {
-                    const target = moduleGraph.getModule(dep);
-                    // Imports of a concatenation's root get re-targeted to the concatenation.
-                    const mod = target?.rootModule || target;
-                    if (!mod || !shippedModules.has(mod.identifier())) {
-                        continue;
-                    }
+                    const mod = getShippedTarget(dep);
                     const identifier = getDependencyIdentifier(mod, moduleIdentifier);
                     if (identifier) {
                         identifiers.add(identifier);

@@ -29,9 +29,11 @@ import {
     runRollup,
     runVite,
 } from '@dd/tests/_jest/helpers/runBundlers';
+import { rspack } from '@rspack/core';
 import path from 'path';
 import type { RollupOptions, OutputOptions } from 'rollup';
 import type { UserConfig } from 'vite';
+import webpack from 'webpack';
 
 const sortFiles = (a: FileReport | Output | Entry, b: FileReport | Output | Entry) => {
     return a.name.localeCompare(b.name);
@@ -864,6 +866,76 @@ describe('Build Report Plugin', () => {
                         'barrel_project/main.js',
                     ]);
                 });
+            },
+        );
+    });
+
+    describe('Tree-shaking and federation builds', () => {
+        const bundlerOutdir: Record<string, string> = {};
+        const reexportReports: Record<string, BuildReport> = {};
+        const federationReports: Record<string, BuildReport> = {};
+        const shared = { chalk: { requiredVersion: false as const } };
+        const getSharePlugins: Record<string, () => unknown> = {
+            webpack: () => new webpack.sharing.SharePlugin({ shared }),
+            rspack: () => new rspack.sharing.SharePlugin({ shared, enhanced: false }),
+        };
+        // Tree-shaking of unused exports is off in the default test configuration.
+        const enableUsedExports = {
+            apply: (compiler: { options: { optimization: { usedExports?: boolean } } }) => {
+                compiler.options.optimization.usedExports = true;
+            },
+        };
+
+        beforeAll(async () => {
+            for (const name of XPACK_BUNDLERS) {
+                // eslint-disable-next-line no-await-in-loop
+                await runBundlers(
+                    getPluginConfig(bundlerOutdir, reexportReports),
+                    { entry: { main: './reexport_project/main.js' }, plugins: [enableUsedExports] },
+                    [name],
+                );
+                const sharePlugin = getSharePlugins[name]();
+                // eslint-disable-next-line no-await-in-loop
+                await runBundlers(
+                    getPluginConfig(bundlerOutdir, federationReports),
+                    {
+                        entry: { main: './federation_project/main.js' },
+                        plugins: [sharePlugin],
+                    },
+                    [name],
+                );
+            }
+        });
+
+        const getInput = (report: BuildReport, inputName: string) =>
+            report.inputs!.find((input) => input.name === inputName)!;
+
+        test('[webpack] Should not follow a re-export removed by tree-shaking.', () => {
+            const report = reexportReports.webpack;
+            const mixed = getInput(report, 'reexport_project/mixed.js');
+            expect(getNames(mixed.dependencies)).toEqual([
+                'reexport_project/unused.js',
+                'reexport_project/used.js',
+            ]);
+            expect(getNames(mixed.staticDependencies)).toEqual(['reexport_project/used.js']);
+
+            const initialInputs = report
+                .outputs!.filter((output) => output.type === 'js' && output.initial)
+                .flatMap((output) => output.inputs);
+            const eagerInputs = getEagerInputs(getInput(report, 'reexport_project/main.js'));
+            expect(getNames(eagerInputs)).toEqual(getNames(new Set(initialInputs as Input[])));
+        });
+
+        test.each(XPACK_BUNDLERS)(
+            '[%s] Should go through a federation shared module to its fallback.',
+            (name) => {
+                const main = getInput(federationReports[name], 'federation_project/main.js');
+                const staticFilepaths = Array.from(main.staticDependencies!).map(
+                    (dependency) => dependency.filepath,
+                );
+                // The shared module's name can look like its fallback's, its filepath can't.
+                expect(staticFilepaths).toEqual([expect.stringMatching(/\/chalk\/index\.js$/)]);
+                expect(getNames(main.dynamicDependencies)).toEqual([]);
             },
         );
     });
