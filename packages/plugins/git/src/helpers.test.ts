@@ -65,6 +65,7 @@ describe('Git Plugin helpers', () => {
 
             const files = data.trackedFilesMatcher.matchSourcemap(
                 'fixtures/common.min.js.map',
+                '',
                 () => undefined,
             );
             expect(data.remote).toBe(remote);

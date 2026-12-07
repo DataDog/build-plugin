@@ -141,6 +141,7 @@ export const getPayload = async (
                         {
                             files: git.trackedFilesMatcher.matchSourcemap(
                                 sourcemap.sourcemapFilePath,
+                                metadata.project_path,
                                 (reason) => {
                                     warnings.push(
                                         `${path.basename(sourcemap.sourcemapFilePath)}: "${reason}"`,
