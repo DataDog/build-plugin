@@ -734,7 +734,34 @@ describe('dev client', () => {
             setup: () =>
                 mockFetchResponse({
                     ok: true,
-                    json: async () => ({ code: '// code', allowedConnectionIds: [1] }),
+                    json: async () => ({ ...BUNDLE, allowedConnectionIds: [1] }),
+                }),
+        },
+        {
+            description: 'the response lacks connection labels',
+            setup: () =>
+                mockFetchResponse({
+                    ok: true,
+                    json: async () => ({ code: '// code', allowedConnectionIds: [] }),
+                }),
+        },
+        {
+            description: 'the connection labels are not all strings',
+            setup: () =>
+                mockFetchResponse({
+                    ok: true,
+                    json: async () => ({ ...BUNDLE, connectionLabels: [1] }),
+                }),
+        },
+        {
+            description: 'a connection label fallback lacks its connection ID',
+            setup: () =>
+                mockFetchResponse({
+                    ok: true,
+                    json: async () => ({
+                        ...BUNDLE,
+                        connectionLabelFallbacks: [{ label: 'slack' }],
+                    }),
                 }),
         },
     ];

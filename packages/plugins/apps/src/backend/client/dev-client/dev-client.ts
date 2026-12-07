@@ -193,7 +193,14 @@ async function fetchOwnBundle(functionName: string): Promise<BundleFetch> {
         if (!isDebugBundle(body)) {
             return { failure: 'the dev server response is not a bundle' };
         }
-        return { bundle: { code: body.code, allowedConnectionIds: body.allowedConnectionIds } };
+        return {
+            bundle: {
+                code: body.code,
+                allowedConnectionIds: body.allowedConnectionIds,
+                connectionLabels: body.connectionLabels,
+                connectionLabelFallbacks: body.connectionLabelFallbacks,
+            },
+        };
     } catch (error: unknown) {
         const errorMessage = error instanceof Error ? error.message : String(error);
         return { failure: errorMessage };

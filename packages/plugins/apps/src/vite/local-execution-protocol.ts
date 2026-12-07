@@ -14,6 +14,7 @@ export interface ChildStartConfig {
     runtimeContext: Record<string, unknown>;
     environment?: [name: string, value: string][];
     actionCatalogInstalled: boolean;
+    connectionLabelsInstalled: boolean;
     appsBackendInstalled: boolean;
     flushTimeoutMs: number;
 }

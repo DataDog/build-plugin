@@ -17,6 +17,22 @@ export function copyByIndex(list: unknown[]): unknown[] {
     return copy;
 }
 
+function isStringList(list: unknown): list is string[] {
+    return Array.isArray(list) && list.every((item: unknown) => typeof item === 'string');
+}
+
+function isConnectionLabelFallback(
+    data: unknown,
+): data is DebugBundleResponse['connectionLabelFallbacks'][number] {
+    return (
+        isRecord(data) &&
+        'label' in data &&
+        typeof data.label === 'string' &&
+        'fallbackConnectionId' in data &&
+        typeof data.fallbackConnectionId === 'string'
+    );
+}
+
 export function isDebugBundle(data: unknown): data is DebugBundleResponse {
     return (
         isRecord(data) &&
@@ -24,7 +40,11 @@ export function isDebugBundle(data: unknown): data is DebugBundleResponse {
         typeof data.code === 'string' &&
         data.code.length > 0 &&
         'allowedConnectionIds' in data &&
-        Array.isArray(data.allowedConnectionIds) &&
-        data.allowedConnectionIds.every((id: unknown) => typeof id === 'string')
+        isStringList(data.allowedConnectionIds) &&
+        'connectionLabels' in data &&
+        isStringList(data.connectionLabels) &&
+        'connectionLabelFallbacks' in data &&
+        Array.isArray(data.connectionLabelFallbacks) &&
+        data.connectionLabelFallbacks.every(isConnectionLabelFallback)
     );
 }
