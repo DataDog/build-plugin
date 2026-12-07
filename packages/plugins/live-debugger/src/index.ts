@@ -9,7 +9,7 @@ import type { SourceMapInput } from '@jridgewell/remapping';
 import type { SourceMap } from 'magic-string';
 import type { SourceMapCompact, UnpluginBuildContext } from 'unplugin';
 
-import { CONFIG_KEY, PLUGIN_NAME } from './constants';
+import { CONFIG_KEY, DEFAULT_EXCLUDE, DEFAULT_FILE_EXTENSIONS, PLUGIN_NAME } from './constants';
 import { createFileExtensionPattern, createFileFilter } from './filter';
 import { getRepositoryRoot } from './paths';
 import { getRuntimeBootstrap } from './runtime-bootstrap';
@@ -21,6 +21,13 @@ import { validateOptions } from './validate';
 export { CONFIG_KEY, PLUGIN_NAME };
 
 const DD_LD_LIMIT = Number(process.env.DD_LD_LIMIT) || Infinity;
+
+// Published as `helpers.liveDebugger`. Setting `exclude` or `fileExtensions`
+// replaces that option's defaults, so consumers spread these to add to them instead.
+export const helpers = {
+    exclude: DEFAULT_EXCLUDE,
+    fileExtensions: DEFAULT_FILE_EXTENSIONS,
+};
 
 // Export types for factory integration
 export type types = {
@@ -45,7 +52,22 @@ export const getLiveDebuggerPlugin = (
     let totalFunctions = 0;
     let totalFilesWithFunctions = 0;
     let repositoryRoot: string | undefined;
+    // Rollup's `moduleContext` option, normalized: the value of `this` at the top level of each
+    // module. Only Rollup and Vite set it, as they warn about `this` there. Other bundlers can
+    // treat a file Babel parses as a module, such as TypeScript with only type imports, as
+    // CommonJS.
+    let getModuleContext: ((id: string) => string) | undefined;
+    const recordModuleContext = (inputOptions: ModuleContextOptions) => {
+        // Defensive: a bundler that runs Rollup plugins may not provide it.
+        getModuleContext =
+            typeof inputOptions.moduleContext === 'function'
+                ? inputOptions.moduleContext
+                : undefined;
+    };
+    // Vite's dev server doesn't apply Rollup's options, and passes them to `buildStart` as given.
+    let isViteBuild = false;
     const symbolTable = getSymbolTablePlugin(pluginOptions, context, log, shouldInstrumentFile);
+    const symbolTableHooks = symbolTable.hooks;
 
     // Looked up on the first transform, once the bundler has set the build root.
     const getFunctionIdRoot = () => {
@@ -86,6 +108,7 @@ export const getLiveDebuggerPlugin = (
 
                 try {
                     const functionIdRoot = getFunctionIdRoot();
+                    const moduleContext = getModuleContext?.(id);
                     const result = transformCode({
                         code,
                         filePath: id,
@@ -95,6 +118,7 @@ export const getLiveDebuggerPlugin = (
                         namedOnly: pluginOptions.namedOnly,
                         decorators: pluginOptions.decorators,
                         exceptionReplay: pluginOptions.exceptionReplay,
+                        hasUndefinedTopLevelThis: moduleContext === 'undefined',
                     });
 
                     instrumentedCount += result.instrumentedCount;
@@ -134,7 +158,31 @@ export const getLiveDebuggerPlugin = (
                 }
             },
         },
-        ...symbolTable.hooks,
+        ...symbolTableHooks,
+        // `buildStart` gets the input options after every plugin's `options` hook has run.
+        rollup: {
+            ...symbolTableHooks.rollup,
+            buildStart(inputOptions) {
+                recordModuleContext(inputOptions);
+                return callHook(symbolTableHooks.rollup?.buildStart, this, [inputOptions]);
+            },
+        },
+        vite: {
+            ...symbolTableHooks.vite,
+            configResolved(config) {
+                isViteBuild = config.command === 'build';
+                return callHook(symbolTableHooks.vite?.configResolved, this, [config]);
+            },
+            buildStart(inputOptions) {
+                if (isViteBuild) {
+                    recordModuleContext(inputOptions);
+                } else {
+                    // A dev server can reuse the plugin after a build.
+                    getModuleContext = undefined;
+                }
+                return callHook(symbolTableHooks.vite?.buildStart, this, [inputOptions]);
+            },
+        },
         buildEnd: () => {
             if (totalFunctions > 0) {
                 log.info(
@@ -174,6 +222,28 @@ export const getPlugins: GetPlugins = ({ options, context }) => {
 
     return [getLiveDebuggerPlugin(validatedOptions, context)];
 };
+
+// The part of Rollup's normalized input options that gives each module's top-level `this`.
+// It's `'undefined'` unless the `context` or `moduleContext` option sets it.
+type ModuleContextOptions = {
+    moduleContext: (id: string) => string;
+};
+
+type Hook<This, Args extends unknown[], Result> = (this: This, ...args: Args) => Result;
+
+/**
+ * Call a bundler hook, which may be a function or an object with a handler.
+ */
+function callHook<This, Args extends unknown[], Result>(
+    hook: Hook<This, Args, Result> | { handler: Hook<This, Args, Result> } | undefined,
+    thisArg: This,
+    args: Args,
+): Result | undefined {
+    if (typeof hook === 'function') {
+        return hook.apply(thisArg, args);
+    }
+    return hook?.handler.apply(thisArg, args);
+}
 
 /**
  * Return the source map produced by the previous loader, if any.
