@@ -13,6 +13,7 @@ import {
     SOURCEMAPS_API_PATH,
 } from '@dd/error-tracking-plugin/sourcemaps/sender';
 import { SOURCEMAP_UPLOAD_METRIC_PREFIX } from '@dd/error-tracking-plugin/sourcemaps/upload-metrics';
+import { decompressBody } from '@dd/tests/_jest/helpers/compression';
 import { clearDatadogEnv } from '@dd/tests/_jest/helpers/datadogEnv';
 import {
     getContextMock,
@@ -110,9 +111,9 @@ describe('Error Tracking Plugin Sourcemaps', () => {
             const payload = getPayloadMock();
 
             const { data, headers } = await getData(payload)();
-            const unzippedData = await new Response(
-                data.pipeThrough(new DecompressionStream('gzip')),
-            ).text();
+            const zippedData = await new Response(data).arrayBuffer();
+            const unzippedBody = decompressBody(zippedData, headers['Content-Encoding']);
+            const unzippedData = unzippedBody.toString();
             const dataLines = unzippedData.split(/[\r\n]/g).filter(Boolean);
             const boundary = headers['content-type']
                 .split('boundary=')
@@ -166,7 +167,9 @@ describe('Error Tracking Plugin Sourcemaps', () => {
 
             expect(doRequestMock).toHaveBeenCalledTimes(1);
             const { data, headers } = await doRequestMock.mock.calls[0][0].getData!();
-            const body = new Response(data).body!.pipeThrough(new DecompressionStream('gzip'));
+            const zippedData = await new Response(data).arrayBuffer();
+            const encoding = headers?.['Content-Encoding'] ?? '';
+            const body = decompressBody(zippedData, encoding);
             const form = await new Response(body, { headers }).formData();
             const event = form.get('event');
             if (!event || typeof event === 'string') {

@@ -41,7 +41,7 @@
     },
     "devDependencies": {
         "@dd/eslint-plugin": "workspace:*",
-        "@types/node": "^20",
+        "@types/node": "^22",
         "@typescript-eslint/eslint-plugin": "7.5.0",
         "@typescript-eslint/parser": "7.5.0",
         "eslint": "8.57.0",

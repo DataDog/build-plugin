@@ -9,9 +9,10 @@ import {
     SOURCEMAPS_API_SUBDOMAIN,
     getIntakeUrl,
 } from '@dd/error-tracking-plugin/sourcemaps/sender';
+import { decompressBody } from '@dd/tests/_jest/helpers/compression';
 import nock from 'nock';
 import { Readable } from 'stream';
-import { createGzip } from 'zlib';
+import zlib, { createGzip } from 'zlib';
 
 const API_PATH = `/${SOURCEMAPS_API_PATH}`;
 const API_URL = `https://${SOURCEMAPS_API_SUBDOMAIN}.${DEFAULT_SITE}`;
@@ -80,6 +81,48 @@ describe('Request Helpers', () => {
                 await doRequest(requestOpts);
             }).rejects.toThrow('HTTP 500 Internal Server Error');
             expect(scope.isDone()).toBe(true);
+        });
+
+        test('Should fall back to gzip when zstd is rejected with a 415', async () => {
+            await jest.isolateModulesAsync(async () => {
+                const { createRequestData, doRequest } = await import('@dd/core/helpers/request');
+                const getData = () =>
+                    createRequestData({
+                        getForm: () => {
+                            const form = new FormData();
+                            form.append('field', 'value');
+                            return form;
+                        },
+                        defaultHeaders: {},
+                        zip: true,
+                    });
+                const opts = {
+                    url: `${API_URL}${API_PATH}`,
+                    method: 'POST',
+                    getData,
+                    minTimeout: 0,
+                };
+                const onRetryMock = jest.fn();
+                const scope = nock(API_URL)
+                    .post(API_PATH)
+                    .matchHeader('Content-Encoding', 'zstd')
+                    .reply(415, 'Unsupported Media Type')
+                    .post(API_PATH)
+                    .times(2)
+                    .matchHeader('Content-Encoding', 'gzip')
+                    .reply(200, 'ok');
+
+                // The rejected zstd request is retried once with gzip.
+                await expect(doRequest({ ...opts, onRetry: onRetryMock })).resolves.toBe('ok');
+                expect(onRetryMock).toHaveBeenCalledTimes(1);
+                // The following requests use gzip right away.
+                await expect(doRequest(opts)).resolves.toBe('ok');
+                expect(scope.isDone()).toBe(true);
+
+                // A gzip request rejected with a 415 is not retried.
+                nock(API_URL).post(API_PATH).reply(415, 'Unsupported Media Type');
+                await expect(doRequest(opts)).rejects.toThrow('HTTP 415');
+            });
         });
 
         test('Should respect retry options.', async () => {
@@ -514,14 +557,14 @@ describe('Request Helpers', () => {
                     zip,
                 });
 
-                expect(headers['Content-Encoding']).toBe(zip ? 'gzip' : 'multipart/form-data');
+                const encoding = typeof zlib.createZstdCompress === 'function' ? 'zstd' : 'gzip';
+                expect(headers['Content-Encoding']).toBe(zip ? encoding : 'multipart/form-data');
                 expect(headers['DD-EVP-ORIGIN']).toBe('rspack-build-plugin_sourcemaps');
                 expect(Number(headers['Content-Length'])).toBeGreaterThan(0);
 
                 const bytes = new Uint8Array(await new Response(data).arrayBuffer());
                 expect(String(bytes.byteLength)).toBe(headers['Content-Length']);
-                const body = new Blob([bytes]).stream();
-                const decodedBody = zip ? body.pipeThrough(new DecompressionStream('gzip')) : body;
+                const decodedBody = decompressBody(bytes, headers['Content-Encoding']);
                 const form = await new Response(decodedBody, {
                     headers: { 'Content-Type': headers['content-type'] },
                 }).formData();
@@ -530,5 +573,38 @@ describe('Request Helpers', () => {
                 expect(JSON.parse(await event.text())).toEqual({ service: 'web-ui' });
             },
         );
+
+        test('Should fall back to gzip when zstd is not available', async () => {
+            const { createRequestData } = await import('@dd/core/helpers/request');
+            const zstdDescriptor = Object.getOwnPropertyDescriptor(zlib, 'createZstdCompress');
+            Object.defineProperty(zlib, 'createZstdCompress', {
+                value: undefined,
+                configurable: true,
+            });
+
+            try {
+                const { data, headers } = await createRequestData({
+                    getForm: () => {
+                        const form = new FormData();
+                        form.append('field', 'value');
+                        return form;
+                    },
+                    defaultHeaders: {},
+                    zip: true,
+                });
+
+                expect(headers['Content-Encoding']).toBe('gzip');
+                const bytes = new Uint8Array(await new Response(data).arrayBuffer());
+                const decodedBody = zlib.gunzipSync(bytes);
+                const form = await new Response(decodedBody, {
+                    headers: { 'Content-Type': headers['content-type'] },
+                }).formData();
+                expect(form.get('field')).toBe('value');
+            } finally {
+                if (zstdDescriptor) {
+                    Object.defineProperty(zlib, 'createZstdCompress', zstdDescriptor);
+                }
+            }
+        });
     });
 });
