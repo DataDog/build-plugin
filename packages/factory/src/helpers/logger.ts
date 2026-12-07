@@ -121,13 +121,14 @@ export const getTimeLogger = (
         // Add it to the build report.
         store.push(timer);
 
-        const getUncompleteSpans = () => timer.spans.filter((span) => !span.end);
+        // Track the ongoing span, there's at most one as resume() never opens a second one.
+        // Scanning all the spans on each call would be quadratic for timers resumed per module.
+        let ongoingSpan: Timer['spans'][number] | undefined;
 
         // Push a new span.
         const resume: TimeLogger['resume'] = (startTime?: number) => {
             // Ignore if there is already an ongoing span.
-            const uncompleteSpans = getUncompleteSpans();
-            if (uncompleteSpans.length) {
+            if (ongoingSpan) {
                 return;
             }
 
@@ -137,30 +138,24 @@ export const getTimeLogger = (
             }
 
             // Add the new span.
-            timer.spans.push({
+            ongoingSpan = {
                 start: startTime || Date.now(),
                 tags: [`plugin:${name}`],
-            });
+            };
+            timer.spans.push(ongoingSpan);
         };
 
-        // Complete all the uncompleted spans.
+        // Complete the ongoing span.
         const pause: TimeLogger['pause'] = (pauseTime?: number, warn: boolean = true) => {
-            const uncompleteSpans = getUncompleteSpans();
-
-            if (!uncompleteSpans?.length) {
+            if (!ongoingSpan) {
                 if (warn) {
                     log(`Timer ${c.cyan(label)} cannot be paused, no ongoing span.`, 'debug');
                 }
                 return;
             }
 
-            if (uncompleteSpans.length > 1) {
-                log(`Timer ${c.cyan(label)} has more than one ongoing span.`, 'debug');
-            }
-
-            for (const span of uncompleteSpans) {
-                span.end = pauseTime || Date.now();
-            }
+            ongoingSpan.end = pauseTime || Date.now();
+            ongoingSpan = undefined;
         };
 
         // End the timer and add it to the build report.
@@ -175,14 +170,11 @@ export const getTimeLogger = (
             }
         };
 
-        // Add a tag to the timer or the ongoing spans.
+        // Add a tag to the timer or the ongoing span.
         const tag: TimeLogger['tag'] = (tagsToAdd, tagOpts = {}) => {
             const { span = false } = tagOpts;
             if (span) {
-                const uncompleteSpans = getUncompleteSpans();
-                for (const uncompleteSpan of uncompleteSpans) {
-                    uncompleteSpan.tags.push(...tagsToAdd);
-                }
+                ongoingSpan?.tags.push(...tagsToAdd);
             } else {
                 timer.tags.push(...tagsToAdd);
             }
