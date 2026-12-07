@@ -280,6 +280,7 @@ export interface BaseOptions {
     metadata?: BuildMetadata;
     enableGit?: boolean;
     logLevel?: LogLevel;
+    telemetry?: boolean;
 }
 
 type SourcemapsUploadEnabledOptions = {

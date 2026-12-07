@@ -189,6 +189,7 @@ export const validateOptions = (options: Options = {}): OptionsWithDefaults => {
         enableGit: true,
         logLevel: 'warn',
         metadata: {},
+        telemetry: true,
         ...normalizedOptions,
         auth,
     };

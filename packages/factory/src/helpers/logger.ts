@@ -39,6 +39,7 @@ export const getLogFn = (
     data: GlobalData,
     stores: GlobalStores,
     logLevel: LogLevel,
+    telemetry: boolean = true,
 ): LogFn => {
     // Will remove any "datadog-" prefix and "-plugin" suffix in the name string.
     const cleanedName = cleanName(name);
@@ -78,7 +79,7 @@ export const getLogFn = (
             stores.warnings.push(content);
         }
 
-        if (forward) {
+        if (forward && telemetry) {
             const forwardLog = async () => {
                 try {
                     const sendLog = getSendLog(data);
@@ -210,12 +211,17 @@ export const getTimeLogger = (
 };
 
 export const getLoggerFactory =
-    (data: GlobalData, stores: GlobalStores, logLevel: LogLevel = 'warn'): GetLogger =>
+    (
+        data: GlobalData,
+        stores: GlobalStores,
+        logLevel: LogLevel = 'warn',
+        telemetry: boolean = true,
+    ): GetLogger =>
     (name) => {
-        const log = getLogFn(name, data, stores, logLevel);
+        const log = getLogFn(name, data, stores, logLevel, telemetry);
         return {
             getLogger: (subName: string) => {
-                const logger = getLoggerFactory(data, stores, logLevel);
+                const logger = getLoggerFactory(data, stores, logLevel, telemetry);
                 return logger(`${cleanName(name)}${NAME_SEP}${subName}`);
             },
             time: getTimeLogger(name, stores.timings, log),

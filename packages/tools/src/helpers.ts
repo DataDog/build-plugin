@@ -214,6 +214,7 @@ export const getSupportedBundlers = (getPlugins: GetPlugins) => {
             enableGit: true,
             logLevel: 'warn',
             metadata: {},
+            telemetry: true,
             metrics: {},
             errorTracking: {
                 sourcemaps: {

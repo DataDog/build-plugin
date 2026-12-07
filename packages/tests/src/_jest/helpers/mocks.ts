@@ -69,6 +69,7 @@ export const defaultPluginOptions: OptionsWithDefaults = {
     enableGit: true,
     logLevel: 'debug',
     metadata: {},
+    telemetry: true,
 };
 
 export const getMockBundler = (

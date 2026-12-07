@@ -16,6 +16,7 @@ describe('factory validateOptions', () => {
                     enableGit: true,
                     logLevel: 'warn',
                     metadata: {},
+                    telemetry: true,
                 }),
             );
         });

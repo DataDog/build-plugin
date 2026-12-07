@@ -51,7 +51,7 @@ export const getContext = ({
         // This will be updated in the bundler-report plugin once we have the configuration.
         buildRoot,
         env: data.env,
-        getLogger: getLoggerFactory(data, stores, options.logLevel),
+        getLogger: getLoggerFactory(data, stores, options.logLevel, options.telemetry),
         gitPending: false,
         gitReady: Promise.resolve(),
         // This will be updated in the injection plugin on initialization.
@@ -74,7 +74,7 @@ export const getContext = ({
         queue: () => {
             throw new Error('Queue function called before it was initialized.');
         },
-        sendLog: getSendLog(data),
+        sendLog: options.telemetry ? getSendLog(data) : async () => {},
         start,
         version: data.version,
     };

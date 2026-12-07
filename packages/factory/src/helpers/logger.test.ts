@@ -357,6 +357,26 @@ describe('logger', () => {
                 expect(stores.queue).toHaveLength(0);
             });
 
+            test('Should not forward logs when telemetry is disabled', () => {
+                const stores = getMockStores();
+                const logger = getLoggerFactory(
+                    getMockData(),
+                    stores,
+                    'debug',
+                    false,
+                )('testLogger');
+                const mockSendLogFn = jest.fn().mockResolvedValue(undefined);
+                mockGetSendLog.mockReturnValue(mockSendLogFn);
+
+                logger.info('Test forwarded log', { forward: true });
+                logger.getLogger('subLogger').error('Test forwarded error', { forward: true });
+
+                expect(mockSendLogFn).not.toHaveBeenCalled();
+                expect(stores.queue).toHaveLength(0);
+                // The log is still kept in the build report.
+                expect(stores.logs).toHaveLength(2);
+            });
+
             test('Should not crash when forwarding fails', async () => {
                 const [logger, stores] = setupLogger('testLogger');
                 const mockSendLogFn = jest.fn().mockRejectedValue(new Error('Network error'));

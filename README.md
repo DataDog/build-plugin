@@ -34,6 +34,7 @@ To interact with Datadog directly from your builds.
     -   [`metadata.name`](#metadataname)
     -   [`metadata.service`](#metadataservice)
     -   [`metadata.version`](#metadataversion)
+    -   [`telemetry`](#telemetry)
     -   [`sourcemaps`](#sourcemaps)
 -   [Features](#features)
     -   [Error Tracking](#error-tracking-----)
@@ -109,6 +110,7 @@ Follow the specific documentation for each bundler:
         service?: string;
         version?: string;
     };
+    telemetry?: boolean;
     sourcemaps?:
         | {
               debugId: true;
@@ -359,6 +361,13 @@ This is the canonical place to declare the service once. Plugins that need a ser
 
 An immutable identifier for the deployed build (typically a release tag, a git commit SHA, or a CI build ID).<br/>
 This is the canonical place to declare the version once. Plugins that need a build version (for sourcemap upload, source-code resolution, Live Debugger's symbol upload, etc.) can read it from here unless they're given a more specific override. Each plugin's documentation says when it does.
+
+### `telemetry`
+
+> default: `true`
+
+Send build analytics and forwarded plugin logs to Datadog.<br/>
+Set to `false` to send nothing to Datadog's log intake. Logs are still printed and kept in the build report.
 
 ### `sourcemaps`
 
