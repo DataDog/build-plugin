@@ -53,7 +53,7 @@
     "devDependencies": {
         "@types/eslint-scope": "3.7.7",
         "@types/estree": "1.0.8",
-        "@types/node": "^20",
+        "@types/node": "^22",
         "@types/picomatch": "4.0.2",
         "@types/semver": "7.5.8",
         "rollup": "4.60.4",

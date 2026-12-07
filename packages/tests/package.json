@@ -56,7 +56,7 @@
         "@types/eslint": "9.6.1",
         "@types/faker": "5.5.9",
         "@types/jest": "^29",
-        "@types/node": "^20",
+        "@types/node": "^22",
         "esbuild": "0.25.8",
         "eslint": "8.57.0",
         "faker": "5.5.3",
