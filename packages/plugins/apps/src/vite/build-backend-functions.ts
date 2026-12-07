@@ -26,6 +26,8 @@ import { loadConnectionLabelsHelper } from './connection-labels-helper';
 
 const VIRTUAL_PREFIX = '\0dd-backend:';
 export const BACKEND_OUT_DIR_PREFIX = 'dd-apps-backend-';
+// A triggered function's script is copied inline into its workflow step, which caps it.
+const MAX_TRIGGERED_SCRIPT_BYTES = 1024 * 1024;
 
 /**
  * Build all backend functions using a separate vite.build() call.
@@ -109,6 +111,12 @@ export async function buildBackendFunctions(
                 for (const chunk of output.output) {
                     if (chunk.type !== 'chunk' || !chunk.isEntry) {
                         continue;
+                    }
+                    const scriptBytes = func.triggerConfig ? Buffer.byteLength(chunk.code) : 0;
+                    if (scriptBytes > MAX_TRIGGERED_SCRIPT_BYTES) {
+                        throw new Error(
+                            `Backend function "${func.name}" in ${func.absolutePath} has triggers, so its bundled script must be at most 1 MiB, but it is ${scriptBytes} bytes.`,
+                        );
                     }
                     const absolutePath = path.resolve(outDir, chunk.fileName);
                     outputs.set(bundleName, absolutePath);

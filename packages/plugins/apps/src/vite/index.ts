@@ -20,6 +20,7 @@ import {
 import { resolveAppConfigCredentialIds } from '../backend/app-config-resolver';
 import { extractExportedFunctions } from '../backend/ast-parsing/extract-backend-functions';
 import { extractConnectionsFromModuleGraph } from '../backend/ast-parsing/extract-connection-ids-from-module-graph';
+import { extractTriggerConfigs } from '../backend/ast-parsing/extract-triggers';
 import { analyzeModuleScope } from '../backend/ast-parsing/module-scope';
 import {
     createBackendStaticChecks,
@@ -40,7 +41,7 @@ import { mergeAllowedConnectionIds } from '../backend/connection-ids';
 import { encodeQueryName } from '../backend/encodeQueryName';
 import { generateProxyModule } from '../backend/proxy-codegen';
 import { BACKEND_RUNTIME_PACKAGES } from '../backend/shared';
-import type { BackendFunction, BuiltBackendFunction } from '../backend/types';
+import type { BackendFunction, BuiltBackendFunction, TriggerConfig } from '../backend/types';
 import {
     BACKEND_FILE_RE,
     BACKEND_FILE_WITH_QUERY_RE,
@@ -96,6 +97,7 @@ export interface VitePluginOptions {
  */
 function buildProxyModule(
     exportNames: string[],
+    triggerConfigs: Map<string, TriggerConfig>,
     id: string,
     buildRoot: string,
 ): { functions: BackendFunction[]; proxyCode: string } {
@@ -106,11 +108,13 @@ function buildProxyModule(
     const proxyExports: Array<{ exportName: string; queryName: string }> = [];
 
     for (const exportName of exportNames) {
-        const func = {
+        const triggerConfig = triggerConfigs.get(exportName);
+        const func: BackendFunction = {
             relativePath: refPath,
             name: exportName,
             absolutePath: id,
             allowedConnectionIds: [],
+            ...(triggerConfig && { triggerConfig }),
         };
         functions.push(func);
         proxyExports.push({ exportName, queryName: encodeQueryName(func) });
@@ -584,8 +588,10 @@ export const getVitePlugin = ({
                     return { code: '', map: { mappings: '' } };
                 }
 
+                const triggerConfigs = extractTriggerConfigs(program, scopeAnalysis, normalizedId);
                 const { functions, proxyCode } = buildProxyModule(
                     exportNames,
+                    triggerConfigs,
                     normalizedId,
                     context.buildRoot,
                 );

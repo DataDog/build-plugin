@@ -41,7 +41,7 @@ function propertyName(property: Property, describe: () => string): string {
     throw new Error(`${describe()}: property names must be written literally.`);
 }
 
-function literalProperties(
+export function literalProperties(
     node: ObjectExpression,
     describe: () => string,
 ): Array<[string, Expression]> {

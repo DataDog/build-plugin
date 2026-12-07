@@ -4,6 +4,8 @@
 
 import type { WithRequired } from '@dd/core/types';
 
+import type { TriggerConfig } from './backend/types';
+
 /** Controls how the dev server retries the Datadog long-poll execution endpoint. */
 export type LongPollingOptions = {
     /** Max long-poll attempts. `1` polls once and never retries. Default: `10`. */
@@ -85,7 +87,7 @@ export type AppsManifest = {
                 connectionLabels: string[];
                 /** Only call sites with a literal `connectionId`; label-only ones are in `connectionLabels`. */
                 connectionLabelFallbacks: AppsManifestConnectionLabelFallback[];
-            }
+            } & Partial<TriggerConfig>
         >;
     };
 };

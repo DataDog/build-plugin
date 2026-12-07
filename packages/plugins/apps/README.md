@@ -12,6 +12,7 @@ It needs Vite 6.4 or later: on an older Vite, it stops every Vite command with a
 <!-- #toc -->
 -   [Configuration](#configuration)
 -   [Backend functions](#backend-functions)
+    -   [Scheduled backend functions](#scheduled-backend-functions)
     -   [Backend functions from packages](#backend-functions-from-packages)
 -   [Development server authentication](#development-server-authentication)
 -   [Development server requests](#development-server-requests)
@@ -47,6 +48,31 @@ apps?: {
 ## Backend functions
 
 Each named export of a `.backend.ts` (or `.tsx`, `.js`, `.jsx`) module in your app is a backend function. The frontend gets a proxy that executes it through Datadog. `vite build` bundles each function on its own into the package. `vite dev` executes it locally through `/__dd/executeAction`. Static checks reject globals the [Node backend runtime](#backend-function-runtime) lacks in backend code and the modules it imports. Static `connectionId`s passed to `@datadog/action-catalog` calls become the function's allowed connections.
+
+### Scheduled backend functions
+
+A backend function can also run on a schedule. Wrap it in `withTriggers` from `@datadog/apps-backend/triggers` and export the result as a `const`:
+
+```ts
+import { withTriggers } from '@datadog/apps-backend/triggers';
+
+export const syncData = withTriggers(
+    async function syncData(args: { full: boolean }) {
+        // ...
+    },
+    {
+        triggers: [{ scheduleTrigger: { rruleExpression: 'FREQ=HOURLY', overlapBehavior: 'EXCLUSIVE_RUN' } }],
+        args: { full: true },
+    },
+);
+```
+
+`withTriggers` returns the function unchanged, so the frontend still calls it like any other backend function, in `vite dev` too. `vite build` reads the config and writes `triggers` and `args` to the function's entry in `manifest.json`; on release, Datadog runs the function on that schedule with `args` as its only argument.
+
+-   Write the config as a literal: strings, numbers, booleans, `null`, arrays and objects only, no variables, spreads, calls or template strings with expressions. Import `withTriggers` by name, renamed, or through a namespace import, and call it only as the value of an `export const`.
+-   Exactly one `scheduleTrigger` per function, with an `rruleExpression` and an optional `overlapBehavior` (`EXCLUSIVE_RUN` or `OVERLAP_ALLOWED`). Leave out `startStepNames`; Datadog sets it. `args`, when given, must be an object.
+-   The build fails when the function's bundled script is larger than 1 MiB, since it is copied into the scheduled workflow.
+-   Datadog checks the rule itself on upload: runs must be at least 5 minutes apart, and the rule must be one Workflow Automation supports.
 
 ### Backend functions from packages
 
