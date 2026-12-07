@@ -3,8 +3,9 @@
 // Copyright 2019-Present Datadog, Inc.
 
 import { getPlugins } from '@dd/rum-plugin';
-import { getGetPluginsArg } from '@dd/tests/_jest/helpers/mocks';
+import { getContextMock, getGetPluginsArg } from '@dd/tests/_jest/helpers/mocks';
 
+import { getPrivacyPlugin } from './index';
 import { buildTransformOptions } from './transform';
 
 jest.mock('./transform', () => {
@@ -48,6 +49,39 @@ describe('Rum Privacy Plugin', () => {
                 }),
             );
             expect(mockBuildTransformOptions).toHaveBeenCalled();
+        });
+    });
+
+    describe('transform', () => {
+        const runTransform = (code: string) => {
+            const plugin = getPrivacyPlugin(
+                { exclude: [], include: [], helperCodeExpression: '$' },
+                getContextMock(),
+            );
+            const transform = plugin.transform as {
+                handler: (this: object, code: string, id: string) => unknown;
+            };
+            return transform.handler.call({}, code, '/src/file.js');
+        };
+
+        test('Should return null when the module has no literals to register', () => {
+            const { buildTransformOptions: actual } = jest.requireActual('./transform');
+            mockBuildTransformOptions.mockImplementation(actual);
+            expect(runTransform('export const answer = 42;')).toBeNull();
+        });
+
+        test('Should instrument modules with literals', () => {
+            const { buildTransformOptions: actual } = jest.requireActual('./transform');
+            mockBuildTransformOptions.mockImplementation(actual);
+            expect(runTransform('export const label = "Hello";')).toEqual(
+                expect.objectContaining({ code: expect.any(String) }),
+            );
+        });
+
+        test('Should return null when instrumentation fails', () => {
+            const { buildTransformOptions: actual } = jest.requireActual('./transform');
+            mockBuildTransformOptions.mockImplementation(actual);
+            expect(runTransform('export const = "unterminated')).toBeNull();
         });
     });
 });
