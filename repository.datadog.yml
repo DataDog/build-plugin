@@ -12,3 +12,13 @@ merge_method: merge
 workflow_type: speculative
 speculative_max_depth: 3
 speculative_fallback_enable: true
+---
+# Freeze master whenever prod is cordoned, such as during planned production
+# freezes. We release from master, so keeping it clean during a freeze lets us
+# cut emergency patch releases from it.
+schema-version: v1
+kind: code-freeze
+branch: master
+apply_cordons:
+  environments:
+    - prod
