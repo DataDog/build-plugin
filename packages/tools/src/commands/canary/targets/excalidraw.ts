@@ -32,7 +32,10 @@ import {
 const TARGET_ID = 'excalidraw';
 const EXCALIDRAW_PACKAGE_NAME = 'excalidraw-monorepo';
 const EXCALIDRAW_PACKAGE_JSON = 'package.json';
-const EXCALIDRAW_LOCKFILE = 'yarn.lock';
+const EXCALIDRAW_LOCKFILE = 'pnpm-lock.yaml';
+// When pnpm saves new dependencies, it can also update settings in the workspace
+// file, such as catalogs, so cleanup restores it with the lockfile.
+const EXCALIDRAW_WORKSPACE = 'pnpm-workspace.yaml';
 const EXCALIDRAW_DEPENDENCIES = 'node_modules';
 const APP_DIRECTORY = 'excalidraw-app';
 const APP_CONFIG = 'vite.config.mts';
@@ -101,7 +104,7 @@ const RUNTIME_SPEC: RuntimeSpec = {
 const getBuildCommand = (root: string, variant: CanaryVariant): CommandSpec => {
     const outputDirectory = getOutputDirectory(variant);
     return {
-        command: 'yarn',
+        command: 'pnpm',
         args: [
             'build:app',
             '--config',
@@ -132,7 +135,7 @@ export const createExcalidrawPhase = (): CanaryPhase => {
 const installExcalidraw = async ({ root, runCommand }: TargetSetupContext): Promise<void> => {
     const targetEnvironment = getTargetCommandEnvironment(process.env);
     const installSpec: CommandSpec = {
-        command: 'yarn',
+        command: 'pnpm',
         args: ['install', '--frozen-lockfile'],
         cwd: root,
         env: targetEnvironment,
@@ -156,7 +159,7 @@ const preflightExcalidraw = async ({ root }: TargetSetupContext): Promise<void> 
     const dependenciesPath = path.resolve(root, EXCALIDRAW_DEPENDENCIES);
     if (!existsSync(dependenciesPath)) {
         throw new CanaryCommandError(
-            'Excalidraw dependencies are not installed. Run "yarn install --frozen-lockfile" in its checkout first, or pass --install.',
+            'Excalidraw dependencies are not installed. Run "pnpm install --frozen-lockfile" in its checkout first, or pass --install.',
         );
     }
 
@@ -182,7 +185,8 @@ const setupExcalidraw = async (context: TargetSetupContext): Promise<void> => {
     const { registerCleanup, root, runCommand } = context;
     const packageJsonPath = path.resolve(root, EXCALIDRAW_PACKAGE_JSON);
     const lockfilePath = path.resolve(root, EXCALIDRAW_LOCKFILE);
-    const dependencySnapshots = await readFiles([packageJsonPath, lockfilePath]);
+    const workspacePath = path.resolve(root, EXCALIDRAW_WORKSPACE);
+    const dependencySnapshots = await readFiles([packageJsonPath, lockfilePath, workspacePath]);
     const targetEnvironment = getTargetCommandEnvironment(process.env);
     const packageSpecifiers = await packVitePlugin(context, TARGET_ID);
 
@@ -191,7 +195,7 @@ const setupExcalidraw = async (context: TargetSetupContext): Promise<void> => {
         run: async () => {
             await restoreSnapshots(dependencySnapshots);
             const installSpec: CommandSpec = {
-                command: 'yarn',
+                command: 'pnpm',
                 args: ['install', '--frozen-lockfile'],
                 cwd: root,
                 env: targetEnvironment,
@@ -201,9 +205,11 @@ const setupExcalidraw = async (context: TargetSetupContext): Promise<void> => {
         },
     });
 
+    // Excalidraw is a pnpm workspace, so --workspace-root adds the dependencies
+    // to its root package.
     const addSpec: CommandSpec = {
-        command: 'yarn',
-        args: ['add', '--dev', '--ignore-workspace-root-check', ...packageSpecifiers],
+        command: 'pnpm',
+        args: ['add', '--save-dev', '--workspace-root', ...packageSpecifiers],
         cwd: root,
         env: targetEnvironment,
         label: `install local ${VITE_PACKAGE} into Excalidraw`,
@@ -234,7 +240,8 @@ export const excalidrawTarget: CanaryTarget = {
         name: 'excalidraw/excalidraw',
         branch: 'master',
     },
-    // Excalidraw only declares `engines.node: >=18`, so build with the newest LTS release.
+    // Excalidraw only declares a minimum version in `engines.node`, so build with the
+    // newest LTS release.
     nodeVersion: 'lts/*',
     getDefaultRoot: () => path.resolve(ROOT, '../excalidraw'),
     getPhases: () => [createExcalidrawPhase()],
