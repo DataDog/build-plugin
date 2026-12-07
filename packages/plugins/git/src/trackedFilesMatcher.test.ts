@@ -2,7 +2,11 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
-import { TrackedFilesMatcher, cleanSource } from '@dd/internal-git-plugin/trackedFilesMatcher';
+import {
+    TrackedFilesMatcher,
+    cleanSource,
+    cleanSourceLikeIntake,
+} from '@dd/internal-git-plugin/trackedFilesMatcher';
 import { addFixtureFiles } from '@dd/tests/_jest/helpers/mocks';
 
 jest.mock('@dd/core/helpers/fs', () => {
@@ -125,6 +129,39 @@ describe('Git Plugin TrackedFilesMatcher', () => {
             expect(cleanSource(source, projectPath)).toBe(expected);
         });
     });
+    describe('cleanSourceLikeIntake', () => {
+        const cases = [
+            {
+                description: 'strip webpack prefix',
+                source: 'webpack:///./src/a.js',
+                expected: 'src/a.js',
+            },
+            {
+                description: 'strip turbopack project prefix',
+                source: 'turbopack:///[project]/src/a.js',
+                expected: 'src/a.js',
+            },
+            {
+                description: 'strip up to repeated slashes',
+                source: 'webpack:///./src///file.ts',
+                expected: 'file.ts',
+            },
+            {
+                description: 'drop the leading dot of a dot folder',
+                source: 'webpack:///./.storybook/preview.ts',
+                expected: 'storybook/preview.ts',
+            },
+            {
+                description: 'keep the rspack prefix',
+                source: 'rspack:///[project]/src/a.js',
+                expected: 'rspack:///[project]/src/a.js',
+            },
+        ];
+
+        test.each(cases)('should $description', ({ source, expected }) => {
+            expect(cleanSourceLikeIntake(source, '')).toBe(expected);
+        });
+    });
     describe('matchSources', () => {
         const cases = [
             {
@@ -181,7 +218,23 @@ describe('Git Plugin TrackedFilesMatcher', () => {
                     '.storybook/preview.ts',
                     'storybook/preview.ts',
                 ],
-                expected: ['apps/web/src/app/[...slug]/page.tsx', '.storybook/preview.ts'],
+                expected: [
+                    'apps/web/src/app/[...slug]/page.tsx',
+                    '.storybook/preview.ts',
+                    'storybook/preview.ts',
+                ],
+            },
+            {
+                description: 'match what the intake links for repeated slashes',
+                sources: ['webpack:///./src///file.ts'],
+                trackedFiles: ['src/file.ts', 'lib/file.ts', 'other.ts'],
+                expected: ['src/file.ts', 'lib/file.ts'],
+            },
+            {
+                description: 'match what the intake links for a dot folder',
+                sources: ['webpack:///./.storybook/preview.ts'],
+                trackedFiles: ['.storybook/preview.ts', 'pkg/storybook/preview.ts'],
+                expected: ['.storybook/preview.ts', 'pkg/storybook/preview.ts'],
             },
             {
                 description: 'match after stripping the project path',

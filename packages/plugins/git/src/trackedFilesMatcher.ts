@@ -11,19 +11,33 @@ import { readFileSync } from '@dd/core/helpers/fs';
 const BUNDLER_PREFIX_RX =
     /^[a-z][a-z0-9]*pack:\/*(?:\.\.?\/)*(?:\[project\]\/(?:\.\.?\/)*)?(?:.*\/\.\.?\/)?/;
 
+// The prefix the Datadog intake currently strips before linking a source to a tracked file.
+// It also cuts paths at '...' and drops the leading dot of dot folders, so its result can differ
+// from 'cleanSource'. Matching both keeps every tracked file the intake can link to.
+const INTAKE_PREFIX_RX = /^(?:webpack|turbopack):[/.]*(?:\[project\][/.]*)?(.+[/.]{3})?/;
+
 // Remove relative path bits at the beginning ('../', './', '/', ...).
 const RELATIVE_PREFIX_RX = /^[./]*\//;
 
 const cleanPath = (str: string) => str.replace(/\\/g, '/').replace(RELATIVE_PREFIX_RX, '');
 
-export const cleanSource = (source: string, projectPath: string) => {
-    const withoutPrefix = source.replace(BUNDLER_PREFIX_RX, '');
+const cleanSourceWith = (prefixRx: RegExp, source: string, projectPath: string) => {
+    const withoutPrefix = source.replace(prefixRx, '');
     const cleaned = cleanPath(withoutPrefix);
     const cleanedProjectPath = cleanPath(projectPath);
     const withoutProjectPath = cleaned.startsWith(cleanedProjectPath)
         ? cleaned.slice(cleanedProjectPath.length)
         : cleaned;
     return cleanPath(withoutProjectPath);
+};
+
+export const cleanSource = (source: string, projectPath: string) => {
+    return cleanSourceWith(BUNDLER_PREFIX_RX, source, projectPath);
+};
+
+// Clean a source the same way the Datadog intake does before linking it.
+export const cleanSourceLikeIntake = (source: string, projectPath: string) => {
+    return cleanSourceWith(INTAKE_PREFIX_RX, source, projectPath);
 };
 
 const removeQueryParam = (source: string) => {
@@ -105,8 +119,13 @@ export class TrackedFilesMatcher {
         const matched = new Set<string>();
         for (const source of sources) {
             const cleaned = cleanSource(source, projectPath);
-            const withoutQuery = removeQueryParam(cleaned);
-            const subPaths = new Set([cleaned, withoutQuery]);
+            const cleanedLikeIntake = cleanSourceLikeIntake(source, projectPath);
+            const subPaths = new Set<string>();
+            for (const path of [cleaned, cleanedLikeIntake]) {
+                const withoutQuery = removeQueryParam(path);
+                subPaths.add(path);
+                subPaths.add(withoutQuery);
+            }
             for (const subPath of subPaths) {
                 const trackedFiles = this.getSubPathMatches(subPath);
                 for (const trackedFile of trackedFiles) {
