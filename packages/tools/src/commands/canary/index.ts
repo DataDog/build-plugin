@@ -18,6 +18,16 @@ import {
     runCanary,
     StreamingCommandRunner,
 } from './runner';
+import {
+    DEFAULT_RUNTIME_CPU_THROTTLING,
+    DEFAULT_RUNTIME_LCP_SETTLE_MS,
+    DEFAULT_RUNTIME_MAX_WAIT_MS,
+    DEFAULT_RUNTIME_NETWORK,
+    DEFAULT_RUNTIME_REPETITIONS,
+    parseRuntimeSettings,
+} from './runtime-options';
+import type { RuntimeComparison } from './runtime';
+import { CHROME_PATH_ENV, findChrome } from './runtime';
 import { getCanaryTarget, getCanaryTargetNames } from './targets';
 import {
     DEFAULT_NODE_DIST_URL,
@@ -32,6 +42,8 @@ import type {
     CanaryTarget,
     InterruptSignal,
     MetricComparison,
+    RuntimeOptions,
+    RuntimeReport,
 } from './types';
 
 const SUPPORTED_TARGETS = getCanaryTargetNames().join(', ');
@@ -121,6 +133,74 @@ export const formatDelta = (
     )} (${sign}${formatter(absoluteDelta)}, ${percentage})`;
 };
 
+const formatRoundedMs = (value: number): string => {
+    return `${Math.round(value)} ms`;
+};
+
+const formatPercentage = (value: number): string => {
+    return `${value.toFixed(1)}%`;
+};
+
+const formatSigned = (value: number, formatter: (value: number) => string): string => {
+    const sign = value > 0 ? '+' : value < 0 ? '-' : '';
+    const magnitude = Math.abs(value);
+    return `${sign}${formatter(magnitude)}`;
+};
+
+export const formatRuntimeComparison = (
+    comparison: RuntimeComparison | null,
+    formatter: (value: number) => string,
+): string => {
+    if (!comparison) {
+        return 'n/a';
+    }
+    const control = formatter(comparison.control);
+    const instrumented = formatter(comparison.instrumented);
+    const delta = formatSigned(comparison.delta, formatter);
+    const percentage =
+        comparison.deltaPercent === null
+            ? 'n/a'
+            : formatSigned(comparison.deltaPercent, formatPercentage);
+    let interval = '';
+    if (comparison.deltaCi95Low !== null && comparison.deltaCi95High !== null) {
+        const low = formatSigned(comparison.deltaCi95Low, formatter);
+        const high = formatSigned(comparison.deltaCi95High, formatter);
+        interval = `, 95% CI ${low} to ${high}`;
+    }
+    return `${control} -> ${instrumented} (${delta}, ${percentage}${interval})`;
+};
+
+const RUNTIME_LINES = [
+    { label: 'FCP:        ', metric: 'fcpMs', formatter: formatRoundedMs },
+    { label: 'LCP:        ', metric: 'lcpMs', formatter: formatRoundedMs },
+    { label: 'script:     ', metric: 'scriptMs', formatter: formatRoundedMs },
+    { label: 'blocking:   ', metric: 'blockingBeforeLcpMs', formatter: formatRoundedMs },
+    { label: 'JS decoded: ', metric: 'jsDecodedBytes', formatter: formatBytes },
+] as const;
+
+const printRuntimeReport = (runtime: RuntimeReport): void => {
+    for (const phase of runtime.phases) {
+        console.log(`\n${phase.phase} in ${phase.browser.version}: control -> variant medians`);
+        for (const condition of phase.conditions) {
+            console.log(
+                `  ${condition.page}, ${condition.cache} cache, CPU ${condition.cpuThrottling}x`,
+            );
+            const loadCounts = condition.variants.map(
+                ({ failedLoads, loads, variant }) => `${variant} ${loads}/${loads + failedLoads}`,
+            );
+            console.log(`    loads without errors: ${loadCounts.join(', ')}`);
+            for (const comparison of condition.comparisons) {
+                console.log(`    ${comparison.variant}`);
+                for (const { formatter, label, metric } of RUNTIME_LINES) {
+                    const metricComparison = comparison.metrics[metric];
+                    const formatted = formatRuntimeComparison(metricComparison, formatter);
+                    console.log(`      ${label}${formatted}`);
+                }
+            }
+        }
+    }
+};
+
 const printReport = (report: CanaryReport): void => {
     console.log('\n[Canary] Live Debugger comparison');
     for (const phase of report.phases) {
@@ -132,6 +212,9 @@ const printReport = (report: CanaryReport): void => {
             console.log(`    raw JS:     ${formatDelta(comparison.rawBytes, formatBytes)}`);
             console.log(`    gzip JS:    ${formatDelta(comparison.gzipBytes, formatBytes)}`);
         }
+    }
+    if (report.runtime) {
+        printRuntimeReport(report.runtime);
     }
     console.log(`\n[Canary] JSON report: ${report.reportPath}`);
 };
@@ -146,6 +229,7 @@ class Canary extends Command {
         examples: [
             ['Run every phase for a target', '$0 canary <target>'],
             ['Run one target-defined phase', '$0 canary <target> --phase <phase>'],
+            ['Also compare page loads in headless Chrome', '$0 canary <target> --runtime'],
             [
                 'Run in CI on a fresh checkout from canary-checkout',
                 '$0 canary <target> --root <checkout> --install --no-cleanup --artifacts-dir <dir>',
@@ -180,8 +264,66 @@ class Canary extends Command {
         description: `Directory for ${REPORT_FILE} (unless --report is set), a log file per command in logs/canary/, and ${ALERT_FILE} when the run fails.`,
     });
 
+    runtime = Option.Boolean('--runtime', false, {
+        description:
+            'Also load each build in headless Chrome and compare page-load metrics, for targets with a runtime spec.',
+    });
+
+    runtimeChrome = Option.String('--runtime-chrome', {
+        description: `Chrome or Chromium executable. Defaults to ${CHROME_PATH_ENV}, then the first google-chrome, chromium or chrome on PATH.`,
+    });
+
+    runtimeRepetitions = Option.String('--runtime-repetitions', DEFAULT_RUNTIME_REPETITIONS, {
+        description: 'Loads of each variant per page, cache state and CPU rate. At least 3.',
+    });
+
+    runtimeCpuThrottling = Option.String(
+        '--runtime-cpu-throttling',
+        DEFAULT_RUNTIME_CPU_THROTTLING,
+        {
+            description:
+                'Comma-separated CPU slowdown factors, each its own condition, 1 for none.',
+        },
+    );
+
+    runtimeNetwork = Option.String('--runtime-network', DEFAULT_RUNTIME_NETWORK, {
+        description: 'Network throttling, "<download Mbps>:<upload Mbps>:<latency ms>" or "none".',
+    });
+
+    runtimeLcpSettleMs = Option.String('--runtime-lcp-settle-ms', DEFAULT_RUNTIME_LCP_SETTLE_MS, {
+        description: 'A load ends once no new LCP candidate has appeared for this long.',
+    });
+
+    runtimeMaxWaitMs = Option.String('--runtime-max-wait-ms', DEFAULT_RUNTIME_MAX_WAIT_MS, {
+        description: 'A load ends this long after navigation started at the latest.',
+    });
+
+    private async getRuntimeOptions(): Promise<RuntimeOptions | undefined> {
+        if (!this.runtime) {
+            return undefined;
+        }
+        try {
+            const settings = parseRuntimeSettings({
+                cpuThrottling: this.runtimeCpuThrottling,
+                lcpSettleMs: this.runtimeLcpSettleMs,
+                maxWaitMs: this.runtimeMaxWaitMs,
+                network: this.runtimeNetwork,
+                repetitions: this.runtimeRepetitions,
+            });
+            const chromePath = await findChrome({
+                env: process.env,
+                explicitPath: this.runtimeChrome,
+            });
+            return { chromePath, settings };
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            throw new UsageError(message);
+        }
+    }
+
     async execute(): Promise<number> {
         const target = getTargetOrThrow(this.targetName);
+        const runtime = await this.getRuntimeOptions();
         const root = path.resolve(this.root ?? target.getDefaultRoot());
         const artifactsReportPath = this.artifactsDirectory
             ? path.resolve(this.artifactsDirectory, REPORT_FILE)
@@ -196,9 +338,11 @@ class Canary extends Command {
         const alertLinks = getAlertLinks();
         const alert = alertPath ? { path: alertPath, links: alertLinks } : undefined;
         let interruption: InterruptSignal | undefined;
+        const abortController = new AbortController();
         const handleSignal = (signal: InterruptSignal): void => {
             interruption = signal;
             commandRunner.cancel(signal);
+            abortController.abort(signal);
         };
         const handleInterrupt = (): void => handleSignal('SIGINT');
         const handleTermination = (): void => handleSignal('SIGTERM');
@@ -207,6 +351,7 @@ class Canary extends Command {
 
         try {
             const report = await runCanary({
+                abortSignal: abortController.signal,
                 alert,
                 buildPluginsRoot: ROOT,
                 cleanup: this.cleanup,
@@ -218,6 +363,7 @@ class Canary extends Command {
                 root,
                 runCommand: commandRunner.run,
                 runId,
+                runtime,
                 target,
             });
             printReport(report);
