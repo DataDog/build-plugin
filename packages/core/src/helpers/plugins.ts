@@ -58,7 +58,12 @@ export const serializeBuildReport = (report: BuildReport): SerializedBuildReport
     }
 
     for (const input of report.inputs || []) {
-        const newInput: SerializedInput = { ...input, dependencies: [], dependents: [] };
+        const { staticDependencies, dynamicDependencies, ...rest } = input;
+        const newInput: SerializedInput = { ...rest, dependencies: [], dependents: [] };
+        if (staticDependencies && dynamicDependencies) {
+            newInput.dynamicDependencies = [...dynamicDependencies].map((dep) => dep.filepath);
+            newInput.staticDependencies = [...staticDependencies].map((dep) => dep.filepath);
+        }
         if (input.dependencies) {
             for (const dependency of input.dependencies) {
                 newInput.dependencies.push(dependency.filepath);
@@ -107,12 +112,17 @@ export const unserializeBuildReport = (report: SerializedBuildReport): BuildRepo
     // Prefill inputs and outputs as they are sometimes self-referencing themselves.
     const indexedInputs: Map<string, Input> = new Map();
     const inputs: Input[] = reportInputs.map<Input>((input) => {
+        const { staticDependencies, dynamicDependencies, ...rest } = input;
         const newInput: Input = {
-            ...input,
+            ...rest,
             // Keep them empty for now, we'll fill them later.
             dependencies: new Set(),
             dependents: new Set(),
         };
+        if (staticDependencies && dynamicDependencies) {
+            newInput.dynamicDependencies = new Set();
+            newInput.staticDependencies = new Set();
+        }
         indexedInputs.set(input.filepath, newInput);
         return newInput;
     });
@@ -140,6 +150,14 @@ export const unserializeBuildReport = (report: SerializedBuildReport): BuildRepo
                 const newDependent = indexedInputs.get(dependent)!;
                 newInput.dependents.add(newDependent);
             }
+        }
+        for (const dependency of input.dynamicDependencies || []) {
+            const newDependency = indexedInputs.get(dependency)!;
+            newInput.dynamicDependencies?.add(newDependency);
+        }
+        for (const dependency of input.staticDependencies || []) {
+            const newDependency = indexedInputs.get(dependency)!;
+            newInput.staticDependencies?.add(newDependency);
         }
     }
 

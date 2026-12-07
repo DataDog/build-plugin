@@ -54,12 +54,27 @@ export interface RepositoryData {
 }
 
 export type FileReport = { filepath: string; name: string; size: number; type: string };
-export type Input = FileReport & { dependencies: Set<Input>; dependents: Set<Input> };
-export type Output = FileReport & { inputs: (Input | Output)[] };
+export type Input = FileReport & {
+    dependencies: Set<Input>;
+    dependents: Set<Input>;
+    // xpack only: edges as shipped, after optimizations. A dynamic one is never also static.
+    dynamicDependencies?: Set<Input>;
+    staticDependencies?: Set<Input>;
+    moduleId?: string | number;
+};
+export type Output = FileReport & { inputs: (Input | Output)[]; initial?: boolean };
 export type Entry = Output & { outputs: Output[] };
 
 export type SerializedEntry = Assign<Entry, { inputs: string[]; outputs: string[] }>;
-export type SerializedInput = Assign<Input, { dependencies: string[]; dependents: string[] }>;
+export type SerializedInput = Assign<
+    Input,
+    {
+        dependencies: string[];
+        dependents: string[];
+        dynamicDependencies?: string[];
+        staticDependencies?: string[];
+    }
+>;
 export type SerializedOutput = Assign<Output, { inputs: string[] }>;
 
 export interface Metric {
