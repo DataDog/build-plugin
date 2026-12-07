@@ -6,6 +6,7 @@ import { outputFile, readFile, rm } from '@dd/core/helpers/fs';
 import os from 'os';
 import path from 'path';
 
+import type { GetPublishedAt } from './registry-hold';
 import { runCanary } from './runner';
 import type { RuntimeBenchmarkResult, RuntimeLoad, RuntimeSettings } from './runtime';
 import {
@@ -142,6 +143,8 @@ const createResult = (
     };
 };
 
+const unknownPublishTimes: GetPublishedAt = async () => undefined;
+
 const runWithRuntime = async (): Promise<unknown> => {
     const reportPath = path.resolve(TEST_ROOT, 'report.json');
     const run = runCanary({
@@ -149,6 +152,7 @@ const runWithRuntime = async (): Promise<unknown> => {
         alert: undefined,
         buildPluginsRoot: process.cwd(),
         cleanup: true,
+        getPublishedAt: unknownPublishTimes,
         install: false,
         networkRetryDelaysMs: [],
         phaseSelection: 'all',
