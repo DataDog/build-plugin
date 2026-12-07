@@ -67,13 +67,28 @@ export const getPlugins: GetPlugins = ({ options, context }) => {
     }
 
     if (validatedOptions.privacy) {
-        // Add the privacy plugin.
-        context.inject({
-            type: 'file',
-            position: InjectPosition.BEFORE,
-            value: path.join(__dirname, './privacy-helpers.js'),
-        });
+        const privacyHelpers = path.join(__dirname, './privacy-helpers.js');
         const privacyPlugin = getPrivacyPlugin(validatedOptions.privacy, context);
+        if (context.bundler.name === 'vite') {
+            privacyPlugin.vite = {
+                configResolved({ command }) {
+                    // `vite serve` never renders chunks, so a BEFORE injection is never served.
+                    // Load the helpers through the injected entry module instead.
+                    context.inject({
+                        type: 'file',
+                        position:
+                            command === 'serve' ? InjectPosition.MIDDLE : InjectPosition.BEFORE,
+                        value: privacyHelpers,
+                    });
+                },
+            };
+        } else {
+            context.inject({
+                type: 'file',
+                position: InjectPosition.BEFORE,
+                value: privacyHelpers,
+            });
+        }
         plugins.push(privacyPlugin);
     }
 

@@ -3,6 +3,7 @@
 // Copyright 2019-Present Datadog, Inc.
 
 import type { ToInjectItem } from '@dd/core/types';
+import { InjectPosition } from '@dd/core/types';
 import type { RumOptions } from '@dd/rum-plugin/types';
 import { getPlugins } from '@dd/rum-plugin';
 import {
@@ -77,5 +78,46 @@ describe('RUM Plugin', () => {
         expect(code).toContain('"ddDebugId"');
         expect(code).toContain('"service":"checkout"');
         expect(code).toContain('"version":"1.2.3"');
+    });
+
+    describe('Privacy helpers', () => {
+        const privacyHelpers = path.resolve('../plugins/rum/src/privacy-helpers.js');
+        const setup = (bundlerName: 'esbuild' | 'vite') => {
+            const injectSpy = jest.fn((_item: ToInjectItem) => {});
+            const plugins = getPlugins(
+                getGetPluginsArg(
+                    { ...defaultPluginOptions, rum: { privacy: {} } },
+                    getContextMock({
+                        inject: injectSpy,
+                        bundler: { name: bundlerName, version: 'FAKE_VERSION', outDir: '' },
+                    }),
+                ),
+            );
+            const configResolved = (command: 'build' | 'serve') =>
+                (
+                    plugins[0].vite as { configResolved: (config: { command: string }) => void }
+                ).configResolved({ command });
+            return { injectSpy, configResolved };
+        };
+
+        test('Should inject the helpers BEFORE outside of Vite', () => {
+            const { injectSpy } = setup('esbuild');
+            expect(injectSpy).toHaveBeenCalledWith(
+                expect.objectContaining({ value: privacyHelpers, position: InjectPosition.BEFORE }),
+            );
+        });
+
+        test.each([
+            ['build', InjectPosition.BEFORE],
+            ['serve', InjectPosition.MIDDLE],
+        ] as const)('Should inject the helpers for vite %s', (command, position) => {
+            const { injectSpy, configResolved } = setup('vite');
+            expect(injectSpy).not.toHaveBeenCalled();
+            configResolved(command);
+            expect(injectSpy).toHaveBeenCalledTimes(1);
+            expect(injectSpy).toHaveBeenCalledWith(
+                expect.objectContaining({ value: privacyHelpers, position }),
+            );
+        });
     });
 });
