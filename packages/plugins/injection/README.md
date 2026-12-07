@@ -17,9 +17,16 @@ Ideally, you'd submit it during your plugin's initialization.
 
 There are three positions to inject content:
 
-- `InjectPosition.START`: Added at the very beginning of the bundle, outside any closure.
+- `InjectPosition.BEFORE`: Added at the very beginning of the bundle, outside any closure.
 - `InjectPosition.MIDDLE`: Added at the begining of the entry file, within the context of the bundle.
-- `InjectPosition.END`: Added at the very end of the bundle, outside any closure.
+- `InjectPosition.AFTER`: Added at the very end of the bundle, outside any closure.
+
+In Rollup-family builds, the post `renderChunk` hook places BEFORE ahead of the output
+banner and AFTER behind the output footer, outside any format wrapper. Per-chunk callbacks
+receive the code produced by earlier transforms as `sourceOrHash`.
+
+Enable Rolldown's `experimental.nativeMagicString` to generate injection source maps in
+Rust. Builds without that capability use JavaScript MagicString.
 
 There are three types of injection:
 
@@ -32,7 +39,7 @@ Be mindful that a 5s timeout is enforced.
 context.inject({
     type: 'file',
     value: 'https://example.com/my_file.js',
-    position: InjectPosition.START,
+    position: InjectPosition.BEFORE,
 });
 ```
 
@@ -46,7 +53,7 @@ Remember that the plugins are also bundled before distribution.
 context.inject({
     type: 'file',
     value: path.resolve(__dirname, '../my_file.js'),
-    position: InjectPosition.END,
+    position: InjectPosition.AFTER,
 });
 ```
 

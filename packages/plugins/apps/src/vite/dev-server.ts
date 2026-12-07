@@ -15,6 +15,7 @@ import { AUTH_GUIDANCE } from '../auth';
 import type { DoAuthenticatedRequest } from '../auth';
 import type { ExtractedConnections } from '../backend/ast-parsing/extract-connection-ids-from-module-graph';
 import type { RunBackendStaticChecks } from '../backend/ast-parsing/run-backend-static-checks';
+import { mergeAllowedConnectionIds } from '../backend/connection-ids';
 import type { ConnectionLabelFields } from '../backend/connection-labels';
 import { toConnectionLabelFields } from '../backend/connection-labels';
 import { encodeQueryName } from '../backend/encodeQueryName';
@@ -204,6 +205,7 @@ async function bundleBackendFunction(
     serverConditions: readonly string[],
     func: BackendFunction,
     projectRoot: string,
+    configuredAllowedConnectionIds: string[] = [],
     log: Logger,
     runStaticChecks: RunBackendStaticChecks,
 ): Promise<BundleResult> {
@@ -224,9 +226,13 @@ async function bundleBackendFunction(
 
     log.debug(`Bundling backend function "${displayName}" from ${func.absolutePath}`);
 
+    const hasConfiguredCredentials = configuredAllowedConnectionIds.length > 0;
+    const runChecksForRequest: RunBackendStaticChecks = (ast, filePath, scopeAnalysis) => {
+        runStaticChecks(ast, filePath, scopeAnalysis, hasConfiguredCredentials);
+    };
     const staticChecksPlugin = createBackendStaticChecksPlugin(
         projectRoot,
-        runStaticChecks,
+        runChecksForRequest,
         connectionIdCollector.getModuleRecords,
     );
     const devBaseConfig = getBaseBackendBuildConfig(projectRoot, { [virtualId]: virtualContent }, [
@@ -260,12 +266,15 @@ async function bundleBackendFunction(
 
     const code = output.output[0].type === 'chunk' ? output.output[0].code : '';
     const { connectionIds, connectionLabels } = connectionIdCollector.getConnections();
+    const allowedConnectionIds = mergeAllowedConnectionIds(
+        configuredAllowedConnectionIds,
+        connectionIds,
+    );
     const enrichedFunc = {
         ...func,
-        allowedConnectionIds: connectionIds,
+        allowedConnectionIds,
         connectionLabels,
     };
-
     log.debug(`Bundled "${displayName}" (${code.length} bytes)`);
 
     return { func: enrichedFunc, code };
@@ -937,9 +946,26 @@ export function createDevServerMiddleware(
     app: AppIdentity,
     connectionEnvId: string | undefined,
     executeLocally?: LocalExecutor,
+    configuredAllowedConnectionIds: string[] | (() => string[]) = [],
 ): (req: IncomingMessage, res: ServerResponse, next: () => void) => void {
-    const bundle = (func: BackendFunction) =>
-        bundleBackendFunction(viteBuild, serverConditions, func, projectRoot, log, runStaticChecks);
+    const resolveConfiguredAllowedConnectionIds = (): string[] => {
+        if (typeof configuredAllowedConnectionIds === 'function') {
+            return configuredAllowedConnectionIds();
+        }
+        return configuredAllowedConnectionIds;
+    };
+    const bundle = (func: BackendFunction) => {
+        const connectionIds = resolveConfiguredAllowedConnectionIds();
+        return bundleBackendFunction(
+            viteBuild,
+            serverConditions,
+            func,
+            projectRoot,
+            connectionIds,
+            log,
+            runStaticChecks,
+        );
+    };
     const isDevVerifyMode = mode === DEV_VERIFY_MODE;
     const queryMeta = getQueryMeta(app, mode, connectionEnvId);
     const oversizedFunctionsWarned = new Set<string>();

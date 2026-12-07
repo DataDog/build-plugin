@@ -337,6 +337,7 @@ function createTestMiddleware(
         app?: CreateDevServerMiddlewareArgs[12];
         connectionEnvId?: CreateDevServerMiddlewareArgs[13];
         executeLocally?: CreateDevServerMiddlewareArgs[14];
+        configuredAllowedConnectionIds?: CreateDevServerMiddlewareArgs[15];
     } = {},
 ): ReturnType<typeof createDevServerMiddleware> {
     return createDevServerMiddleware(
@@ -357,6 +358,7 @@ function createTestMiddleware(
         overrides.app ?? {},
         overrides.connectionEnvId,
         overrides.executeLocally ?? mockExecuteLocally,
+        overrides.configuredAllowedConnectionIds ?? [],
     );
 }
 
@@ -1654,6 +1656,65 @@ describe('Dev Server Middleware', () => {
                 capturedBody?.data.attributes.query.properties.spec.inputs.allowedConnectionIds,
             ).toEqual(['conn-build']);
         });
+        test('Should merge configured allowedConnectionIds getter into preview-async query inputs on each request', async () => {
+            mockViteBuild.mockImplementation(async (config) => {
+                await emitModuleParsed(
+                    config,
+                    mockFunctions[0].absolutePath,
+                    `
+                        import { request } from '@datadog/action-catalog/http/http';
+
+                        export function greet() {
+                            request({ connectionId: 'conn-discovered', inputs: {} });
+                        }
+                    `,
+                );
+                return mockBuildResult('// code');
+            });
+
+            type PreviewAsyncBody = {
+                data: {
+                    attributes: {
+                        query: {
+                            properties: {
+                                spec: { inputs: { allowedConnectionIds: string[] } };
+                            };
+                        };
+                    };
+                };
+            };
+            let capturedBody: PreviewAsyncBody | undefined;
+            const apiScope = nock(DD_API_ORIGIN)
+                .post('/api/v2/app-builder/queries/preview-async', (body) => {
+                    capturedBody = body as PreviewAsyncBody;
+                    return true;
+                })
+                .reply(200, { data: { id: 'receipt-configured' } })
+                .get('/api/v2/app-builder/queries/execution-long-polling/receipt-configured')
+                .reply(200, {
+                    data: { attributes: { done: true, outputs: { data: { ok: true } } } },
+                });
+
+            const currentConfiguredIds = ['conn-config-1'];
+            const middlewareWithGetter = createTestMiddleware({
+                configuredAllowedConnectionIds: () => currentConfiguredIds,
+            });
+
+            const req = createMockRequest('/__dd/executeActionViaCloud', {
+                functionName: encodeQueryName(mockFunctions[0]),
+                args: [],
+            });
+            const res = createMockResponse();
+
+            middlewareWithGetter(req, res, jest.fn());
+            await res.done;
+
+            expect(res.statusCode).toBe(200);
+            expect(apiScope.isDone()).toBe(true);
+            expect(
+                capturedBody?.data.attributes.query.properties.spec.inputs.allowedConnectionIds,
+            ).toEqual(['conn-config-1', 'conn-discovered']);
+        });
 
         test('Should send the connection labels the backend build collected', async () => {
             const { CONNECTION_LABEL_PATTERN } = await importFixtureConnectionLabels();
@@ -1719,6 +1780,83 @@ describe('Dev Server Middleware', () => {
             expect(apiScope.isDone()).toBe(true);
             const properties = capturedBody?.data.attributes.query.properties;
             expect(properties?.connectionLabels).toEqual(['api', 'jira']);
+            expect(properties?.connectionLabelFallbacks).toEqual([
+                { label: 'jira', fallbackConnectionId },
+            ]);
+        });
+
+        test('Should send configured connection IDs alongside the connection labels', async () => {
+            const { CONNECTION_LABEL_PATTERN } = await importFixtureConnectionLabels();
+            const helper = {
+                connectionLabelPattern: CONNECTION_LABEL_PATTERN,
+                getResolvedConnectionIds: () => [],
+            };
+            jest.spyOn(connectionLabelsHelper, 'loadConnectionLabelsHelper').mockResolvedValueOnce({
+                helper,
+                labelRule: { pattern: CONNECTION_LABEL_PATTERN },
+            });
+            const fallbackConnectionId = '5c1a1b0e-0000-4000-8000-000000000002';
+            const configuredConnectionId = '5c1a1b0e-0000-4000-8000-000000000001';
+            mockViteBuild.mockImplementation(async (config) => {
+                await emitModuleParsed(
+                    config,
+                    mockFunctions[0].absolutePath,
+                    `
+                        import { request } from '@datadog/action-catalog/http/http';
+
+                        export function greet() {
+                            request({ connectionLabel: 'jira', connectionId: '${fallbackConnectionId}', inputs: {} });
+                        }
+                    `,
+                );
+                return mockBuildResult('// code');
+            });
+
+            type PreviewAsyncBody = {
+                data: {
+                    attributes: {
+                        query: {
+                            properties: {
+                                spec: { inputs: { allowedConnectionIds: string[] } };
+                                connectionLabels: unknown;
+                                connectionLabelFallbacks: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+            let capturedBody: PreviewAsyncBody | undefined;
+            const apiScope = nock(DD_API_ORIGIN)
+                .post('/api/v2/app-builder/queries/preview-async', (body: PreviewAsyncBody) => {
+                    capturedBody = body;
+                    return true;
+                })
+                .reply(200, { data: { id: 'receipt-configured-labels' } })
+                .get('/api/v2/app-builder/queries/execution-long-polling/receipt-configured-labels')
+                .reply(200, {
+                    data: { attributes: { done: true, outputs: { data: { ok: true } } } },
+                });
+
+            const middlewareWithConfiguredIds = createTestMiddleware({
+                configuredAllowedConnectionIds: [configuredConnectionId],
+            });
+            const req = createMockRequest('/__dd/executeActionViaCloud', {
+                functionName: encodeQueryName(mockFunctions[0]),
+                args: [],
+            });
+            const res = createMockResponse();
+
+            middlewareWithConfiguredIds(req, res, jest.fn());
+            await res.done;
+
+            expect(res.statusCode).toBe(200);
+            expect(apiScope.isDone()).toBe(true);
+            const properties = capturedBody?.data.attributes.query.properties;
+            expect(properties?.spec.inputs.allowedConnectionIds).toEqual([
+                configuredConnectionId,
+                fallbackConnectionId,
+            ]);
+            expect(properties?.connectionLabels).toEqual(['jira']);
             expect(properties?.connectionLabelFallbacks).toEqual([
                 { label: 'jira', fallbackConnectionId },
             ]);

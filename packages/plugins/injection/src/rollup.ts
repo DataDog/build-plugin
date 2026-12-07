@@ -17,6 +17,11 @@ import type { ContentsToInject } from './types';
 const TO_INJECT_ID = INJECTED_FILE;
 const TO_INJECT_SUFFIX = '?inject-proxy';
 
+// Rolldown, with "experimental.nativeMagicString", gives renderChunk a native MagicString
+// that generates the sourcemap in Rust, and shares magic-string's API.
+const isNativeMagicString = (value: unknown): value is MagicString =>
+    typeof value === 'object' && value !== null && 'isRolldownMagicString' in value;
+
 export const getRollupPlugin = (
     log: Logger,
     contentsToInject: ContentsToInject,
@@ -26,7 +31,7 @@ export const getRollupPlugin = (
             // Keep BEFORE and AFTER injections in their requested positions even when another
             // plugin, such as Terser, transforms or reorders the chunk.
             order: 'post',
-            handler(code, chunk: RenderedChunk) {
+            handler(code, chunk: RenderedChunk, outputOptions, meta) {
                 const { base, ext } = path.parse(chunk.fileName);
                 if (!isFileSupported(ext)) {
                     warnUnsupportedFile(log, ext, base);
@@ -48,14 +53,20 @@ export const getRollupPlugin = (
                     return null;
                 }
 
-                const s = new MagicString(code);
+                const prefix = banner ? `${banner}\n` : '';
+                const suffix = footer ? `\n${footer}` : '';
 
-                if (banner) {
-                    s.prepend(`${banner}\n`);
+                // The sourcemap scales with the chunk's size, skip it when the output has none.
+                if (!outputOptions.sourcemap) {
+                    return { code: `${prefix}${code}${suffix}`, map: null };
                 }
-                if (footer) {
-                    s.append(`\n${footer}`);
-                }
+
+                // Rolldown's getter copies the chunk's code, so only read it once, when injecting.
+                const nativeMagicString = 'magicString' in meta ? meta.magicString : undefined;
+                const s = isNativeMagicString(nativeMagicString)
+                    ? nativeMagicString
+                    : new MagicString(code);
+                s.prepend(prefix).append(suffix);
 
                 return {
                     code: s.toString(),

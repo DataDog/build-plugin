@@ -297,6 +297,40 @@ describe('logger', () => {
                 expect(timer.timer.spans[0].tags).toContain('tag1');
                 expect(timer.timer.spans[0].tags).toContain('tag2');
             });
+
+            test('Should ignore resume while a span is ongoing and only tag the ongoing span.', () => {
+                const [logger] = setupLogger('testLogger');
+                const timer = logger.time('test time 1', { start: false, log: false });
+                timer.resume(100);
+                // Ignored, a span is already ongoing.
+                timer.resume(150);
+                timer.tag(['first'], { span: true });
+                timer.pause(200);
+                // Ignored, there is no ongoing span.
+                timer.tag(['paused'], { span: true });
+                timer.resume(300);
+                timer.tag(['second'], { span: true });
+                timer.end(500);
+
+                expect(timer.timer.spans).toEqual([
+                    { start: 100, end: 200, tags: ['plugin:testLogger', 'first'] },
+                    { start: 300, end: 500, tags: ['plugin:testLogger', 'second'] },
+                ]);
+                expect(timer.timer.total).toBe(300);
+            });
+
+            test('Should log when pausing without an ongoing span, unless warn is false.', () => {
+                const [logger] = setupLogger('testLogger');
+                const timer = logger.time('test time 1', { start: false, log: false });
+                timer.pause(undefined, false);
+                expect(logMock).not.toHaveBeenCalled();
+
+                timer.pause();
+                expect(logMock).toHaveBeenCalledTimes(1);
+                expect(getOutput(logMock, 0)).toBe(
+                    '[debug|esbuild|testLogger] Timer test time 1 cannot be paused, no ongoing span.',
+                );
+            });
         });
 
         describe('Sub logger', () => {

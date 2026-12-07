@@ -48,6 +48,8 @@ import {
 
 import * as appIdentity from '../app-identity';
 import * as auth from '../auth';
+import * as appConfigResolver from '../backend/app-config-resolver';
+import * as extractConnections from '../backend/ast-parsing/extract-connection-ids-from-module-graph';
 import { encodeQueryName } from '../backend/encodeQueryName';
 import type { BackendFunction } from '../backend/types';
 import {
@@ -59,8 +61,11 @@ import {
 } from '../constants';
 
 import * as buildPackage from './build-package';
+import * as connectionLabelsHelper from './connection-labels-helper';
+import * as devServerModuleGraph from './dev-server-module-graph';
 import * as devServer from './dev-server';
 import * as localExecutionProcess from './local-execution-process';
+import * as viteParseAst from './vite-parse-ast';
 import { MIN_VITE_VERSION, unsupportedViteMessage } from './vite-version';
 
 type TransformHandler = (code: string, id: string, transformOptions?: { ssr?: boolean }) => unknown;
@@ -1553,7 +1558,7 @@ describe('Backend Functions - getVitePlugin', () => {
                     environments: { ssr: { hot, config: { dev: {} } } },
                 });
 
-                const executeLocally = createMiddleware.mock.calls[0]?.at(-1);
+                const executeLocally = createMiddleware.mock.calls[0]?.[14];
                 expect(typeof executeLocally).toBe(runsLocally ? 'function' : 'undefined');
                 const executorOptions = createExecutor.mock.calls.map(([options]) => ({
                     invokeChannel: options.invokeChannel,
@@ -1575,6 +1580,55 @@ describe('Backend Functions - getVitePlugin', () => {
             }
         },
     );
+
+    test('Should give local runs the configured credential IDs and the code connection labels', async () => {
+        const plugin = getVitePlugin(defaultOptions);
+        const createMiddleware = jest.spyOn(devServer, 'createDevServerMiddleware');
+        const configuredId = '5c1a1b0e-0000-4000-8000-000000000001';
+        const codeId = '5c1a1b0e-0000-4000-8000-000000000002';
+        const connectionLabels = [{ label: 'api', fallbackConnectionId: codeId }];
+        const spies = [
+            jest
+                .spyOn(appConfigResolver, 'resolveAppConfigCredentialIds')
+                .mockReturnValue([configuredId]),
+            jest.spyOn(viteParseAst, 'loadViteParseAst').mockResolvedValue(jest.fn()),
+            jest
+                .spyOn(devServerModuleGraph, 'collectModuleGraphFromServer')
+                .mockResolvedValue(new Map()),
+            jest.spyOn(connectionLabelsHelper, 'loadConnectionLabelsHelper').mockResolvedValue({
+                helper: undefined,
+                labelRule: { unavailableReason: 'unused' },
+            }),
+            jest
+                .spyOn(extractConnections, 'extractConnectionsFromModuleGraph')
+                .mockReturnValue({ connectionIds: [codeId], connectionLabels }),
+        ];
+        const restoreEnv = clearDatadogEnv();
+
+        try {
+            process.env.DD_API_KEY = 'test-api-key';
+            process.env.DD_APP_KEY = 'test-app-key';
+            getConfigureServer(plugin)({
+                middlewares: { use: jest.fn() },
+                ssrLoadModule: jest.fn(),
+                config: fakeServerConfig('development'),
+                environments: { ssr: { hot: { handleInvoke: jest.fn() }, config: { dev: {} } } },
+            });
+
+            const getConnections = createMiddleware.mock.calls[0]?.[2];
+            const connections = await getConnections?.('/build/src/handler.backend.ts');
+            expect(connections).toEqual({
+                connectionIds: [configuredId, codeId],
+                connectionLabels,
+            });
+        } finally {
+            restoreEnv();
+            createMiddleware.mockRestore();
+            for (const spy of spies) {
+                spy.mockRestore();
+            }
+        }
+    });
 
     const appTypeCases: {
         description: string;
