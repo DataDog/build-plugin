@@ -9,7 +9,9 @@ import { tmpdir } from 'os';
 import path from 'path';
 import type { build } from 'vite';
 
+import { rejectTriggersOutsideBackendFile } from '../backend/ast-parsing/extract-triggers';
 import type { RunBackendStaticChecks } from '../backend/ast-parsing/run-backend-static-checks';
+import { ensureProgram } from '../backend/ast-parsing/type-guards';
 import { mergeAllowedConnectionIds } from '../backend/connection-ids';
 import { encodeQueryName } from '../backend/encodeQueryName';
 import type {
@@ -54,6 +56,7 @@ export async function buildBackendFunctions(
     const hasConfiguredCredentials = configuredAllowedConnectionIds.length > 0;
     const runChecksForBuild: RunBackendStaticChecks = (ast, filePath, scopeAnalysis) => {
         runStaticChecks(ast, filePath, scopeAnalysis, hasConfiguredCredentials);
+        rejectTriggersOutsideBackendFile(ensureProgram(ast, filePath), filePath);
     };
 
     log.debug(`Building ${functions.length} backend function(s) via vite.build()`);

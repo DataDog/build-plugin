@@ -567,6 +567,8 @@ export const getVitePlugin = ({
                 const hasConfiguredCredentials = configuredCredentialIds.length > 0;
                 runStaticChecks(ast, normalizedId, scopeAnalysis, hasConfiguredCredentials);
                 const exportNames = extractExportedFunctions(ast, normalizedId);
+                // Before the zero-export return, so a withTriggers call that isn't exported fails the build.
+                const triggerConfigs = extractTriggerConfigs(program, scopeAnalysis, normalizedId);
                 if (exportNames.length === 0) {
                     // Only a genuinely no-query id can be trusted as a real re-transform of this
                     // exact file's own source. Vite's own `?raw`/`?url`/`?worker` load hooks all
@@ -588,7 +590,6 @@ export const getVitePlugin = ({
                     return { code: '', map: { mappings: '' } };
                 }
 
-                const triggerConfigs = extractTriggerConfigs(program, scopeAnalysis, normalizedId);
                 const { functions, proxyCode } = buildProxyModule(
                     exportNames,
                     triggerConfigs,

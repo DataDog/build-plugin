@@ -37,7 +37,7 @@ const MAIN = `
     import { plain, syncData } from './sync.backend';
     console.log(plain(), syncData({ full: false }));`;
 
-async function buildApp(syncBackend: string) {
+async function buildApp(syncBackend: string, extraFiles: Record<string, string> = {}) {
     const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'dd-apps-triggers-'));
     const appRoot = path.join(workspace, 'app');
     const quiet = [
@@ -49,6 +49,7 @@ async function buildApp(syncBackend: string) {
             'app/index.html': HTML,
             'app/main.ts': MAIN,
             'app/sync.backend.ts': syncBackend,
+            ...extraFiles,
             ...SDK_FILES,
         };
         for (const [name, contents] of Object.entries(files)) {
@@ -160,5 +161,30 @@ describe('Apps Plugin - backend function triggers from a real Vite build', () =>
         ).rejects.toThrow(
             /withTriggers\(\) config of "syncData" in \S+sync\.backend\.ts: identifier "triggers" is not a literal/,
         );
+    });
+
+    test('Should fail the build when withTriggers is called in a module the .backend file re-exports', async () => {
+        await expect(
+            buildApp(`export { syncData, plain } from './jobs';`, {
+                'app/jobs.ts': `
+                    import { withTriggers } from '@datadog/apps-backend/triggers';
+                    export const syncData = withTriggers(async () => {}, {
+                        triggers: [{ scheduleTrigger: { rruleExpression: 'FREQ=HOURLY' } }],
+                    });
+                    export const plain = () => {};`,
+            }),
+        ).rejects.toThrow(
+            /withTriggers\(\) in \S+jobs\.ts: call it in the \.backend file that exports the function/,
+        );
+    });
+
+    test('Should fail the build for a withTriggers call in a .backend file with no exports', async () => {
+        await expect(
+            buildApp(`
+                import { withTriggers } from '@datadog/apps-backend/triggers';
+                const task = withTriggers(async () => {}, {
+                    triggers: [{ scheduleTrigger: { rruleExpression: 'FREQ=HOURLY' } }],
+                });`),
+        ).rejects.toThrow(/calling it anywhere but as the value of an exported const/);
     });
 });

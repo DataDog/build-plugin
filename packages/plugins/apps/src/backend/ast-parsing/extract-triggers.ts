@@ -4,6 +4,7 @@
 
 import type { CallExpression, Node, Program } from 'estree';
 
+import { BACKEND_FILE_RE } from '../../constants';
 import { literalProperties } from '../../parameters/extract-parameters';
 import type { JsonValue, ScheduleTrigger, TriggerConfig } from '../types';
 
@@ -193,6 +194,8 @@ export function extractTriggerConfigs(
                 member.property.name === WITH_TRIGGERS
             ) {
                 calls.push(callOf(member));
+            } else {
+                throw unsupported(`using the namespace other than to call ${WITH_TRIGGERS} on it`);
             }
         }
     }
@@ -205,6 +208,7 @@ export function extractTriggerConfigs(
             declarator.init !== call ||
             declarator.id.type !== 'Identifier' ||
             declaration?.type !== 'VariableDeclaration' ||
+            declaration.kind !== 'const' ||
             parents.get(declaration)?.type !== 'ExportNamedDeclaration'
         ) {
             throw unsupported('calling it anywhere but as the value of an exported const');
@@ -220,4 +224,26 @@ export function extractTriggerConfigs(
         configs.set(exportName, triggerConfig);
     }
     return configs;
+}
+
+/**
+ * Configs are only read from the `.backend.*` file that exports the function, so a backend build
+ * fails when any other module it bundles imports or re-exports the triggers module.
+ */
+export function rejectTriggersOutsideBackendFile(program: Program, filePath: string): void {
+    if (BACKEND_FILE_RE.test(filePath)) {
+        return;
+    }
+    const usesTriggers = program.body.some(
+        (node) =>
+            (node.type === 'ImportDeclaration' ||
+                node.type === 'ExportNamedDeclaration' ||
+                node.type === 'ExportAllDeclaration') &&
+            node.source?.value === TRIGGERS_MODULE,
+    );
+    if (usesTriggers) {
+        throw new Error(
+            `${WITH_TRIGGERS}() in ${filePath}: call it in the .backend file that exports the function. The build only reads configs there, so this schedule would be dropped.`,
+        );
+    }
 }
