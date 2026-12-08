@@ -13,7 +13,7 @@ import { CONFIG_KEY, DEFAULT_EXCLUDE, DEFAULT_FILE_EXTENSIONS, PLUGIN_NAME } fro
 import { createFileExtensionPattern, createFileFilter } from './filter';
 import { getRepositoryRoot } from './paths';
 import { getRuntimeBootstrap } from './runtime-bootstrap';
-import { getSymbolTableHooks } from './symbol-table';
+import { getSymbolTablePlugin } from './symbol-table';
 import { transformCode } from './transform';
 import type { LiveDebuggerOptions, LiveDebuggerOptionsWithDefaults } from './types';
 import { validateOptions } from './validate';
@@ -66,7 +66,8 @@ export const getLiveDebuggerPlugin = (
     };
     // Vite's dev server doesn't apply Rollup's options, and passes them to `buildStart` as given.
     let isViteBuild = false;
-    const symbolTableHooks = getSymbolTableHooks(pluginOptions, context, log);
+    const symbolTable = getSymbolTablePlugin(pluginOptions, context, log, shouldInstrumentFile);
+    const symbolTableHooks = symbolTable.hooks;
 
     // Looked up on the first transform, once the bundler has set the build root.
     const getFunctionIdRoot = () => {
@@ -142,11 +143,15 @@ export const getLiveDebuggerPlugin = (
                         result.map && inputMap
                             ? composeWithInputMap(result.map, inputMap, id, log)
                             : result.map;
+                    const meta = symbolTable.keepReadableIds(this, result.readableIds);
 
-                    return {
+                    // unplugin passes `meta` on to Rollup and Vite, though its type doesn't list it.
+                    const transformed = {
                         code: result.code,
                         map: composedMap,
+                        meta,
                     };
+                    return transformed;
                 } catch (e) {
                     log.error(`Instrumentation Error in ${id}: ${e}`, { forward: true });
                     return null;

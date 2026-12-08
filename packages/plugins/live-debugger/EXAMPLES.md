@@ -7,6 +7,7 @@ plugin's [How it works](./README.md#how-it-works) section.
 A few conventions used throughout:
 
 -   The injected globals (`$dd_probes`, `$dd_entry`, `$dd_return`, `$dd_throw`, and `$dd_catch` with [Exception Replay](#exception-replay)) are provided by the Browser Debugger SDK at runtime — see [Runtime requirements](./README.md#runtime-requirements).
+-   `$dd_probes` and `$dd_catch` get the function's ID (see [Function IDs](#function-ids)).
 -   The per-function locals carry a numeric suffix (`$dd_p0`, `$dd_rv0`); the index increments for each instrumented function in a file.
 -   The captured-arguments object literal (e.g. `{a, b}`) is passed to `$dd_entry`, and is only emitted when the function has parameters. The SDK keeps the arguments and `this` it got at entry, so the exit hooks only get the arguments again when the function may reassign a parameter (see [Reassigned parameters](#reassigned-parameters)). The object is built lazily — inside the `if (probe)` / `probe ? ` guards — so dormant calls allocate nothing.
 -   Indentation below is reformatted for readability; the real output preserves the original source layout.
@@ -50,7 +51,7 @@ function add(a, b) {
 
 // After
 function add(a, b) {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;add');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('m1pJX-uI2AIf');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b});
@@ -71,7 +72,7 @@ const double = (x) => x * 2;
 
 // After
 const double = (x) => {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;double');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('UrJikCJEKfGd');
     try {
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});
         const $dd_rv0 = x * 2;
@@ -92,7 +93,7 @@ const getObj = (x) => ({key: x});
 
 // After
 const getObj = (x) => {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;getObj');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('TeviuiFvR2hc');
     try {
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});
         const $dd_rv0 = {key: x};
@@ -115,7 +116,7 @@ function getTime() {
 
 // After
 function getTime() {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;getTime');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('Z4aqByBI7wd8');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this);
@@ -138,7 +139,7 @@ function getTime() {
 
 // After
 function getTime() {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;getTime');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('Z4aqByBI7wd8');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this);
@@ -161,7 +162,7 @@ function log(msg) {
 
 // After
 function log(msg) {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;log');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('TWYEUeu3nzJn');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {msg});
@@ -187,7 +188,7 @@ function earlyExit(x) {
 
 // After
 function earlyExit(x) {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;earlyExit');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('i3C_SKiqcPAR');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});
@@ -227,7 +228,7 @@ function abs(x) {
 
 // After
 function abs(x) {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;abs');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('0oG54Ra91knu');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});
@@ -255,7 +256,7 @@ function sign(x) {
 
 // After
 function sign(x) {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;sign');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('3Y0nykXvtaTo');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});
@@ -286,7 +287,7 @@ function f(flag) {
 
 // After
 function f(flag) {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;f');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('SatdkiwlnHv9');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {flag});
@@ -317,7 +318,7 @@ function clamp(value, max) {
 
 // After
 function clamp(value, max) {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;clamp');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('Ty6iDooBCgAw');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {value, max});
@@ -357,7 +358,7 @@ class Button extends Component {
     constructor(props) {
         let $dd_t;
         const handleClick = () => {
-            let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/Button.js;Button.constructor/handleClick');
+            let $dd_p0 = globalThis.$dd_probes && $dd_probes('8IXCA3xGIwdN');
             try {
                 if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, $dd_t);
                 const $dd_rv0 = this.props.onClick();
@@ -374,8 +375,8 @@ class Button extends Component {
 ## Arrow inside a super call argument
 
 An arrow nested in the `super(...)` argument is instrumented with the `$dd_t` receiver, and the
-surrounding `super(...)` call is wrapped to capture the receiver. This arrow is anonymous, so its
-ID names it `<anonymous>` (see [Function IDs](#function-ids)).
+surrounding `super(...)` call is wrapped to capture the receiver. This arrow is anonymous, so the
+symbols name it `<anonymous>`.
 
 ```js
 // Before
@@ -390,7 +391,7 @@ class Widget extends Base {
     constructor(items) {
         let $dd_t;
         ($dd_t = super(items.map((x) => {
-            let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/widget.js;Widget.constructor/<anonymous>');
+            let $dd_p0 = globalThis.$dd_probes && $dd_probes('F7ASs1qNfLVi');
             try {
                 if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, $dd_t, {x});
                 const $dd_rv0 = x * 2;
@@ -421,7 +422,7 @@ class Widget extends Base {
     constructor(args) {
         let $dd_t;
         const init = () => {
-            let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/widget.js;Widget.constructor/init');
+            let $dd_p0 = globalThis.$dd_probes && $dd_probes('T2IuQz8doz3q');
             try {
                 if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, $dd_t);
                 const $dd_rv0 = ($dd_t = super(args));
@@ -453,7 +454,7 @@ class Widget extends Base {
 class Widget extends Base {
     constructor(items) {
         const double = function(x) {
-            let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/widget.js;Widget.constructor/double');
+            let $dd_p0 = globalThis.$dd_probes && $dd_probes('fV0TpjGOQ689');
             try {
                 let $dd_rv0;
                 if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});
@@ -505,13 +506,13 @@ function add(a, b) {
 
 // After
 function add(a, b) {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;add');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('m1pJX-uI2AIf');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b});
         const sum = a + b;
         return ($dd_rv0 = sum, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {sum}) : $dd_rv0);
-    } catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('src/utils.js;add', $dd_e, this, {a, b}, $dd_p0); throw $dd_e; }
+    } catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('m1pJX-uI2AIf', $dd_e, this, {a, b}, $dd_p0); throw $dd_e; }
 }
 ```
 
@@ -525,51 +526,25 @@ function getTime() {
 
 // After
 function getTime() {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;getTime');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('Z4aqByBI7wd8');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this);
         return ($dd_rv0 = Date.now(), $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0);
-    } catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('src/utils.js;getTime', $dd_e, this, void 0, $dd_p0); throw $dd_e; }
+    } catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('Z4aqByBI7wd8', $dd_e, this, void 0, $dd_p0); throw $dd_e; }
 }
 ```
 
 ## Function IDs
 
-A function's ID is the path of its file, relative to the git repository root, followed by `;`
-and the function's qualified name. Without a git repository, the path is relative to the build
-root instead.
+`$dd_probes` and `$dd_catch` get the function's ID. It's opaque: the
+[symbols](./README.md#symbol-upload) that the plugin uploads say which function each ID stands
+for, in which file and on which lines.
 
-The qualified name is the function's own name, prefixed by the qualified name of the closest
-named function or class around it: `<class>.` for methods and class properties, `<function>/`
-otherwise. Getters and setters end with `:get` and `:set`, and functions without a name are
-`<anonymous>`. Anonymous functions and classes don't prefix the names of the functions inside
-them, and neither do object literals. For example, in `src/cart.js`:
-
-| Function | ID |
-| --- | --- |
-| `function add() {}` | `src/cart.js;add` |
-| `total` in `class Cart { total() {} }` | `src/cart.js;Cart.total` |
-| The `size` getter in `class Cart { get size() {} }` | `src/cart.js;Cart.size:get` |
-| The arrow in `class Cart { handler = () => {} }` | `src/cart.js;Cart.handler` |
-| The callback in `function doubleAll(xs) { return xs.map((x) => x * 2); }` | `src/cart.js;doubleAll/<anonymous>` |
-| `open` in `function make() { return class Box { open() {} }; }` | `src/cart.js;make/Box.open` |
-
-When several functions of a file have the same qualified name, such as two callbacks in the same
-function, the second one gets `#1`, the third one `#2`, and so on, in source order:
-
-```js
-function load() {
-    // src/cart.js;load/<anonymous>
-    fetchItems().then((items) => render(items));
-    // src/cart.js;load/<anonymous>#1
-    fetchPrices().then((prices) => render(prices));
-}
-```
-
-IDs don't depend on line numbers, so a function keeps its ID when the code around it changes. It
-gets a new ID when it's renamed, when it moves to another file, function, or class, or when a
-function with the same qualified name is added before it.
+A function keeps its ID across builds when the code around it changes, because the ID doesn't
+depend on line numbers. It gets a new ID when it's renamed, or moved to another file, function,
+or class. It can also get a new one when a function with the same name, or another anonymous
+function, is added before it in the same scope.
 
 ## What is not instrumented
 

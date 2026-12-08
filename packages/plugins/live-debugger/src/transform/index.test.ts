@@ -8,8 +8,12 @@ import { countAnnotatedCalls } from '@dd/tests/_jest/helpers/transformInvariants
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
 import { runInNewContext } from 'vm';
 
+import { hashFunctionId } from './functionId';
 import { transformCode } from './index';
-import type { TransformOptions } from './index';
+import type { TransformOptions, TransformResult } from './index';
+
+// The probe call that starts the body of the function with this readable ID.
+const probeCall = (readableId: string) => `$dd_probes('${hashFunctionId(readableId)}')`;
 
 const BASE_OPTIONS: Omit<TransformOptions, 'code'> = {
     filePath: '/src/utils.ts',
@@ -900,7 +904,7 @@ describe('transformCode', () => {
 
             expect(result.instrumentedCount).toBe(1);
             expect(result.skippedUnsupportedCount).toBe(1);
-            expect(result.code).toContain("$dd_probes('src/utils.ts;g')");
+            expect(result.code).toContain(probeCall('src/utils.ts;g'));
         });
 
         it('should return original code when nothing instrumented', () => {
@@ -953,14 +957,16 @@ describe('transformCode', () => {
 
             runInNewContext(result.code, context);
             expect(context.result).toBe(3);
-            expect(functionIds).toEqual(['src/utils.ts;add']);
+            expect(functionIds).toEqual([hashFunctionId('src/utils.ts;add')]);
         });
 
         it('should not add string literals other than the function ID', () => {
             // RUM privacy would move any other string into the module's dictionary.
             const result = transformCode({ ...BASE_OPTIONS, code });
 
-            expect(collectStringLiterals(result.code)).toEqual(['src/utils.ts;add']);
+            expect(collectStringLiterals(result.code)).toEqual([
+                hashFunctionId('src/utils.ts;add'),
+            ]);
         });
     });
 
@@ -1249,7 +1255,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain("$dd_probes('src/utils.ts;decl')");
+            expect(result.code).toContain(probeCall('src/utils.ts;decl'));
         });
 
         it('should instrument only arrow functions', () => {
@@ -1260,7 +1266,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain("$dd_probes('src/utils.ts;arrow')");
+            expect(result.code).toContain(probeCall('src/utils.ts;arrow'));
         });
 
         it('should instrument only function expressions', () => {
@@ -1271,7 +1277,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain("$dd_probes('src/utils.ts;expr')");
+            expect(result.code).toContain(probeCall('src/utils.ts;expr'));
         });
 
         it('should instrument only object methods', () => {
@@ -1282,7 +1288,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain("$dd_probes('src/utils.ts;method')");
+            expect(result.code).toContain(probeCall('src/utils.ts;method'));
         });
 
         it('should instrument only class methods', () => {
@@ -1293,7 +1299,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain("$dd_probes('src/utils.ts;Foo.classMethod')");
+            expect(result.code).toContain(probeCall('src/utils.ts;Foo.classMethod'));
         });
 
         it('should instrument only class private methods', () => {
@@ -1304,7 +1310,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain("$dd_probes('src/utils.ts;Foo.#secret')");
+            expect(result.code).toContain(probeCall('src/utils.ts;Foo.#secret'));
         });
 
         it('should instrument multiple selected types', () => {
@@ -1315,9 +1321,9 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(3);
-            expect(result.code).toContain("$dd_probes('src/utils.ts;decl')");
-            expect(result.code).toContain("$dd_probes('src/utils.ts;arrow')");
-            expect(result.code).toContain("$dd_probes('src/utils.ts;Foo.classMethod')");
+            expect(result.code).toContain(probeCall('src/utils.ts;decl'));
+            expect(result.code).toContain(probeCall('src/utils.ts;arrow'));
+            expect(result.code).toContain(probeCall('src/utils.ts;Foo.classMethod'));
         });
 
         it('should return original code when no functions match the filter', () => {
@@ -1380,7 +1386,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain("$dd_probes('src/utils.ts;named')");
+            expect(result.code).toContain(probeCall('src/utils.ts;named'));
         });
     });
 
@@ -1430,8 +1436,8 @@ describe('transformCode', () => {
 
             expect(result.instrumentedCount).toBe(1);
             expect(result.skippedByCommentCount).toBe(1);
-            expect(result.code).toContain("$dd_probes('src/utils.ts;fn2')");
-            expect(result.code).not.toContain("$dd_probes('src/utils.ts;fn1')");
+            expect(result.code).toContain(probeCall('src/utils.ts;fn2'));
+            expect(result.code).not.toContain(probeCall('src/utils.ts;fn1'));
         });
 
         it('should not skip an inner function when the outer function is annotated', () => {
@@ -1449,7 +1455,7 @@ describe('transformCode', () => {
             // outer is skipped, but inner should still be instrumented
             expect(result.skippedByCommentCount).toBe(1);
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain("$dd_probes('src/utils.ts;outer/inner')");
+            expect(result.code).toContain(probeCall('src/utils.ts;outer/inner'));
         });
 
         it('should skip all declarators in a multi-declarator const with a comment above', () => {
@@ -1483,7 +1489,7 @@ describe('transformCode', () => {
 
             // The comment attaches to the `const x = 42` declaration, not to fn
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain("$dd_probes('src/utils.ts;fn')");
+            expect(result.code).toContain(probeCall('src/utils.ts;fn'));
         });
     });
 
@@ -1495,7 +1501,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain("$dd_probes('src/utils.ts;my-method')");
+            expect(result.code).toContain(probeCall('src/utils.ts;my-method'));
             expect(validateSyntax(result.code, '/src/utils.ts')).toBeNull();
         });
 
@@ -1506,27 +1512,29 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain("$dd_probes('src/utils.ts;42')");
+            expect(result.code).toContain(probeCall('src/utils.ts;42'));
             expect(validateSyntax(result.code, '/src/utils.ts')).toBeNull();
         });
 
-        it('should escape a method name containing a single quote', () => {
+        it('should keep a method name containing a single quote out of the literal', () => {
             const result = transformCode({
                 ...BASE_OPTIONS,
                 code: `const obj = { "it's"() { return 1; } };`,
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain("$dd_probes('src/utils.ts;it\\'s')");
+            expect(result.code).toContain(probeCall("src/utils.ts;it's"));
+            expect(Object.values(result.readableIds)).toEqual(["src/utils.ts;it's"]);
             expect(validateSyntax(result.code, '/src/utils.ts')).toBeNull();
         });
     });
 
     describe('function IDs', () => {
         const PROBE_ID_RX = /\$dd_probes\('([^']*)'\)/g;
-        const getProbeIds = (code: string) => {
-            const matches = code.matchAll(PROBE_ID_RX);
-            return [...matches].map(([, functionId]) => functionId);
+        // The readable IDs of the functions that the code's probe calls pass the hash of.
+        const getProbeIds = (result: TransformResult) => {
+            const matches = result.code.matchAll(PROBE_ID_RX);
+            return [...matches].map(([, functionId]) => result.readableIds[functionId]);
         };
 
         // The generator isn't instrumented, but its name is taken all the same.
@@ -1582,7 +1590,8 @@ describe('transformCode', () => {
         test.each(cases)('should $description', ({ options, expected }) => {
             const result = transformCode({ ...BASE_OPTIONS, ...options, code });
 
-            expect(getProbeIds(result.code)).toEqual(expected);
+            expect(getProbeIds(result)).toEqual(expected);
+            expect(Object.values(result.readableIds).sort()).toEqual([...expected].sort());
         });
 
         it('should give the path relative to the repository root, without the query string', () => {
@@ -1593,7 +1602,62 @@ describe('transformCode', () => {
                 repositoryRoot: '/repo',
             });
 
-            expect(getProbeIds(result.code)).toEqual(['app/src/Cart.vue;total']);
+            expect(getProbeIds(result)).toEqual(['app/src/Cart.vue;total']);
+        });
+
+        const hashCases = [
+            { description: 'a short ID', readableId: 'a.js;f' },
+            { description: 'an ID with quotes', readableId: `src/a.js;"it's"` },
+            { description: 'an ID with a backslash', readableId: 'src/a.js;a\\b' },
+            { description: 'an ID with line breaks', readableId: 'src/a.js;a\nb\r\u2028\u2029' },
+            { description: 'a long ID', readableId: `src/${'deep/'.repeat(50)}a.js;Cart.total` },
+        ];
+
+        test.each(hashCases)(
+            'should hash $description into 12 characters that need no escaping',
+            ({ readableId }) => {
+                const functionId = hashFunctionId(readableId);
+
+                expect(functionId).toMatch(/^[\w-]{12}$/);
+                expect(hashFunctionId(readableId)).toBe(functionId);
+            },
+        );
+
+        it('should hash the readable ID with SHA-256', () => {
+            // The first 12 characters of the base64url SHA-256 of `a.js;f`. Changing how IDs are
+            // hashed would change the ID of every function.
+            expect(hashFunctionId('a.js;f')).toBe('5Pu6jBG8WD7X');
+        });
+
+        it('should give names that differ only in a lone surrogate different IDs', () => {
+            // UTF-8 encodes every lone surrogate as U+FFFD.
+            const result = transformCode({
+                ...BASE_OPTIONS,
+                code: "const obj = { '\\uD800'() { return 1; }, '\\uD801'() { return 2; }, '\\uFFFD'() { return 3; } };",
+            });
+            const readableIds = Object.values(result.readableIds).sort();
+            const expected = ['src/utils.ts;\uD800', 'src/utils.ts;\uD801', 'src/utils.ts;�'];
+
+            expect(readableIds).toEqual(expected.sort());
+        });
+
+        it('should not hash an ID as UTF-16 to the hash of another one as UTF-8', () => {
+            // Both are the bytes 00 D8 80 00.
+            const utf16Id = hashFunctionId('\uD800\u0080');
+            const utf8Id = hashFunctionId('\u0000؀\u0000');
+
+            expect(utf16Id).not.toBe(utf8Id);
+        });
+
+        it('should give functions with different readable IDs different function IDs', () => {
+            const result = transformCode({
+                ...BASE_OPTIONS,
+                code: 'function a() {} function b() {} const c = () => {}; [1].map(() => 1);',
+            });
+            const functionIds = Object.keys(result.readableIds);
+
+            expect(functionIds).toHaveLength(4);
+            expect(new Set(functionIds).size).toBe(4);
         });
     });
 
@@ -1632,7 +1696,7 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function getTime() {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;getTime');",
+                    `function getTime() {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;getTime')};`,
                     '  try {',
                     '    let $dd_rv0;',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this); return ($dd_rv0 = Date.now(), $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); ',
@@ -1650,7 +1714,7 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function getTime() {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;getTime');",
+                    `function getTime() {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;getTime')};`,
                     '  try {',
                     '    let $dd_rv0;',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this); const now = Date.now(); return ($dd_rv0 = now, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {now}) : $dd_rv0); ',
@@ -1668,7 +1732,7 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function add(a, b) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;add');",
+                    `function add(a, b) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;add')};`,
                     '  try {',
                     '    let $dd_rv0;',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b}); return ($dd_rv0 = a + b, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); ',
@@ -1687,11 +1751,11 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function add(a, b) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;add');",
+                    `function add(a, b) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;add')};`,
                     '  try {',
                     '    let $dd_rv0;',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b}); return ($dd_rv0 = a + b, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); ',
-                    "  } catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('src/utils.ts;add', $dd_e, this, {a, b}, $dd_p0); throw $dd_e; }",
+                    `  } catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('${hashFunctionId('src/utils.ts;add')}', $dd_e, this, {a, b}, $dd_p0); throw $dd_e; }`,
                     '}',
                 ),
             );
@@ -1705,7 +1769,7 @@ describe('transformCode', () => {
             });
 
             expect(result.code).toContain(
-                "catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('src/utils.ts;getTime', $dd_e, this, void 0, $dd_p0); throw $dd_e; }",
+                `catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('${hashFunctionId('src/utils.ts;getTime')}', $dd_e, this, void 0, $dd_p0); throw $dd_e; }`,
             );
         });
 
@@ -1717,7 +1781,7 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function add(a, b) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;add');",
+                    `function add(a, b) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;add')};`,
                     '  try {',
                     '    let $dd_rv0;',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b}); const sum = a + b; return ($dd_rv0 = sum, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {sum}) : $dd_rv0); ',
@@ -1735,7 +1799,7 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function f(flag) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;f');",
+                    `function f(flag) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;f')};`,
                     '  try {',
                     '    let $dd_rv0;',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {flag}); if (flag) { return ($dd_rv0 = 1, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); } const later = 2; return ($dd_rv0 = later, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {later}) : $dd_rv0); ',
@@ -1753,7 +1817,7 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function f() {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;f');",
+                    `function f() {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;f')};`,
                     '  try {',
                     '    let $dd_rv0;',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this); let a = 1; if (a) { if ($dd_p0) $dd_return($dd_p0); return; let a = 2; return ($dd_rv0 = a, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {a}) : $dd_rv0); } ',
@@ -1773,7 +1837,7 @@ describe('transformCode', () => {
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
                     'const double = (x) => {',
-                    "  let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;double');",
+                    `  let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;double')};`,
                     '  try {',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});',
                     '    const $dd_rv0 = x * 2;',
@@ -1794,7 +1858,7 @@ describe('transformCode', () => {
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
                     'const getObj = (x) => {',
-                    "  let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;getObj');",
+                    `  let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;getObj')};`,
                     '  try {',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});',
                     '    const $dd_rv0 = {key: x};',
@@ -1825,7 +1889,7 @@ describe('transformCode', () => {
                     'class B extends A {',
                     '  constructor(items) {let $dd_t;',
                     '    ($dd_t = super(items.map((x) => {',
-                    "      let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;B.constructor/<anonymous>');",
+                    `      let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;B.constructor/<anonymous>')};`,
                     '      try {',
                     '        if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, $dd_t, {x});',
                     '        const $dd_rv0 = x * 2;',
@@ -1859,7 +1923,7 @@ describe('transformCode', () => {
                     'class B extends A {',
                     '  constructor(args) {let $dd_t;',
                     '    const init = () => {',
-                    "      let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;B.constructor/init');",
+                    `      let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;B.constructor/init')};`,
                     '      try {',
                     '        if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, $dd_t);',
                     '        const $dd_rv0 = ($dd_t = super(args));',
@@ -1882,7 +1946,7 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function log(msg) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;log');",
+                    `function log(msg) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;log')};`,
                     '  try {',
                     '    let $dd_rv0;',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {msg}); console.log(msg); ',
@@ -1901,7 +1965,7 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function abs(x) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;abs');",
+                    `function abs(x) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;abs')};`,
                     '  try {',
                     '    let $dd_rv0;',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x}); if (x < 0) { return ($dd_rv0 = -x, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); } return ($dd_rv0 = x, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); ',
@@ -1919,7 +1983,7 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function earlyExit(x) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;earlyExit');",
+                    `function earlyExit(x) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;earlyExit')};`,
                     '  try {',
                     '    let $dd_rv0;',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x}); if (!x) { if ($dd_p0) $dd_return($dd_p0); return; } console.log(x); ',
@@ -1938,7 +2002,7 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function earlyExit(x) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;earlyExit');",
+                    `function earlyExit(x) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;earlyExit')};`,
                     '  try {',
                     '    let $dd_rv0;',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x}); if (!x) { if ($dd_p0) $dd_return($dd_p0); return; } console.log(x); ',
@@ -1965,7 +2029,7 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function sign(x) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;sign');",
+                    `function sign(x) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;sign')};`,
                     '  try {',
                     '    let $dd_rv0;',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});',

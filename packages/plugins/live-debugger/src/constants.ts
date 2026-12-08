@@ -15,7 +15,14 @@ export const SKIP_INSTRUMENTATION_COMMENT = '@dd-no-instrumentation';
 // one of the two marking the end of every instrumented function's body.
 export const LIVE_DEBUGGER_THROW_FUNCTION = '$dd_throw';
 
-// Function IDs are `<repository-relative path>;<qualified function name>`.
+// The instrumented code identifies each function by a hash of its readable ID: 12 base64url
+// characters, so 72 bits.
+export const FUNCTION_ID_HASH_LENGTH = 12;
+// Key under which each module keeps the readable IDs of its function IDs, where the bundler caches
+// it with the module's code: webpack's and Rspack's `buildInfo`, Rollup's and Vite's `meta`.
+export const READABLE_FUNCTION_IDS_KEY = 'datadogLiveDebuggerReadableIds';
+
+// Readable function IDs are `<repository-relative path>;<qualified function name>`.
 export const FUNCTION_ID_SEPARATOR = ';';
 // Separates a function's name from the name of the function or class that contains it.
 export const SCOPE_SEPARATOR = '/';

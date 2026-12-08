@@ -16,6 +16,9 @@ import type { Plugin, RollupOptions } from 'rollup';
 import { createServer } from 'vite';
 import type { UserConfig } from 'vite';
 
+// Where a probe call's function ID starts.
+const PROBE_CALL_START = "$dd_probes('";
+
 // Tiny rspack/webpack loader that publishes an identity source map for the
 // modules it touches. It is required because unplugin's rspack/webpack
 // transform loader silently drops `res.map` when the *input* source map is
@@ -139,14 +142,15 @@ describe('Live Debugger sourcemaps', () => {
         const sourceMap = JSON.parse(readFileSync(path.resolve(outDir, 'main.js.map')));
         const lines = bundle.split('\n');
 
-        const probeDeclLine = lines.findIndex((line) =>
-            line.includes('live-debugger-entry.js;getDebuggerServicesStatus'),
-        );
-        const entryCallLine = lines.findIndex(
-            (line, idx) => idx > probeDeclLine && line.includes('$dd_entry($dd_p'),
-        );
         const functionDeclLine = lines.findIndex((line) =>
             line.includes('function getDebuggerServicesStatus(isLoadingCritical)'),
+        );
+        // The function ID is a hash, so find the function's probe call after its declaration.
+        const probeDeclLine = lines.findIndex(
+            (line, idx) => idx >= functionDeclLine && line.includes(PROBE_CALL_START),
+        );
+        const entryCallLine = lines.findIndex(
+            (line, idx) => idx >= probeDeclLine && line.includes('$dd_entry($dd_p'),
         );
 
         expect(probeDeclLine).toBeGreaterThan(-1);
@@ -156,9 +160,8 @@ describe('Live Debugger sourcemaps', () => {
         return {
             traceMap: new TraceMap(sourceMap),
             probeDeclLine,
-            probeDeclColumn: lines[probeDeclLine].indexOf(
-                'live-debugger-entry.js;getDebuggerServicesStatus',
-            ),
+            probeDeclColumn:
+                lines[probeDeclLine].indexOf(PROBE_CALL_START) + PROBE_CALL_START.length,
             entryCallLine,
             entryCallColumn: lines[entryCallLine].indexOf('$dd_entry'),
             functionDeclLine,

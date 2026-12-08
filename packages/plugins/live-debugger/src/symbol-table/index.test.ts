@@ -2,11 +2,12 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
-import { existsSync, rm } from '@dd/core/helpers/fs';
+import { existsSync, mkdir, outputFile, rm } from '@dd/core/helpers/fs';
 import { getTempWorkingDir } from '@dd/tests/_jest/helpers/env';
 import { getContextMock, getMockLogger, mockLogFn } from '@dd/tests/_jest/helpers/mocks';
 import path from 'path';
 
+import { hashFunctionId } from '../transform/functionId';
 import type { LiveDebuggerOptionsWithDefaults } from '../types';
 
 import { generateSymbolTable, getUploadSetup, writeSymbolTable } from './index';
@@ -51,12 +52,41 @@ describe('Live Debugger symbol table', () => {
         const table = await generateSymbolTable({
             outputs: [],
             buildRoot: workingDir,
+            readableIds: new Map(),
             log: getMockLogger(),
         });
 
         expect(table).toBeUndefined();
         expect(mockLogFn).toHaveBeenCalledWith(
             expect.stringContaining("isn't in a git repository"),
+            'warn',
+        );
+    });
+
+    test('Should leave out and count the functions without a readable ID.', async () => {
+        const gitDir = path.resolve(workingDir, '.git');
+        await mkdir(gitDir);
+        const namedId = 'app/src/a.js;add';
+        const namedFunctionId = hashFunctionId(namedId);
+        const instrumented = (functionId: string) =>
+            `function f(){let p=$dd_probes('${functionId}');try{}catch(e){$dd_throw(p,e)}}`;
+        const code = [namedFunctionId, 'unnamed00001', 'unnamed00002', 'unnamed00001']
+            .map(instrumented)
+            .join('\n');
+        const filepath = path.resolve(workingDir, 'dist/main.js');
+        await outputFile(filepath, code);
+
+        const table = await generateSymbolTable({
+            outputs: [{ filepath, name: 'main.js', size: code.length, type: 'js', inputs: [] }],
+            buildRoot: workingDir,
+            readableIds: new Map([[namedFunctionId, namedId]]),
+            log: getMockLogger(),
+        });
+
+        const functionIds = table?.entries.map((entry) => entry.functionId);
+        expect(functionIds).toEqual([namedFunctionId]);
+        expect(mockLogFn).toHaveBeenCalledWith(
+            expect.stringContaining("left out 2 function(s) whose name the build didn't keep"),
             'warn',
         );
     });

@@ -4,6 +4,7 @@
 
 import { runInNewContext } from 'vm';
 
+import { hashFunctionId } from './functionId';
 import { transformCode } from './index';
 import type { TransformOptions } from './index';
 
@@ -102,8 +103,8 @@ describe('Exception Replay catch hook', () => {
         );
 
         expect(catchCalls.map(({ functionId, args }) => ({ functionId, args }))).toEqual([
-            { functionId: 'src/utils.ts;inner', args: { value: 3 } },
-            { functionId: 'src/utils.ts;outer', args: { a: 1, b: 2 } },
+            { functionId: hashFunctionId('src/utils.ts;inner'), args: { value: 3 } },
+            { functionId: hashFunctionId('src/utils.ts;outer'), args: { a: 1, b: 2 } },
         ]);
         expect(catchCalls[0].error).toBe(output.error);
         expect(catchCalls[1].error).toBe(output.error);
@@ -187,7 +188,11 @@ describe('Exception Replay catch hook', () => {
 
         expect(catchCalls).toHaveLength(1);
         expect(catchCalls[0]).toEqual(
-            expect.objectContaining({ functionId: 'src/utils.ts;f', error, args: { id: 7 } }),
+            expect.objectContaining({
+                functionId: hashFunctionId('src/utils.ts;f'),
+                error,
+                args: { id: 7 },
+            }),
         );
     });
 
