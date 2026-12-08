@@ -130,10 +130,8 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            // return; should have a preceding $dd_return call with undefined
-            expect(result.code).toContain('$dd_return');
-            expect(result.code).toContain('undefined');
-            expect(result.code).toContain('return;');
+            // return; should have a preceding $dd_return call without a return value
+            expect(result.code).toContain('if ($dd_p0) $dd_return($dd_p0); return;');
         });
 
         it('should preserve sequence expression semantics in return statements', () => {
@@ -239,11 +237,9 @@ describe('transformCode', () => {
             expect(result.code).toContain('constructor(items) {let $dd_t;');
             expect(result.code).toContain('super(items.map((x) => {');
             expect(result.code).toContain('$dd_entry($dd_p0, $dd_t, {x})');
-            expect(result.code).toContain('$dd_return($dd_p0, $dd_rv0, $dd_t, {x})');
-            expect(result.code).toContain('$dd_throw($dd_p0, $dd_e, $dd_t, {x})');
-            expect(result.code).not.toContain('$dd_entry($dd_p0, this');
-            expect(result.code).not.toContain('$dd_return($dd_p0, $dd_rv0, this');
-            expect(result.code).not.toContain('$dd_throw($dd_p0, $dd_e, this');
+            expect(result.code).toContain('$dd_return($dd_p0, $dd_rv0, void 0, void 0, $dd_t)');
+            expect(result.code).toContain('$dd_throw($dd_p0, $dd_e, void 0, $dd_t)');
+            expect(result.code).not.toContain('this');
         });
 
         it('should handle arrow expression bodies that are super calls', () => {
@@ -300,11 +296,12 @@ describe('transformCode', () => {
     });
 
     describe('receiver', () => {
-        const HOOK_CALL_PATTERN = /\$dd_(?:entry|return|throw|catch)\(/g;
-        // The receiver follows the probe in $dd_entry, the return value in $dd_return, and the
-        // exception in $dd_throw and $dd_catch.
+        // $dd_entry and $dd_catch always get the receiver. $dd_return and $dd_throw only get it
+        // again when it's the this alias; see 'arguments and receiver at exit'.
+        const HOOK_CALL_PATTERN = /\$dd_(?:entry|catch)\(/g;
+        // The receiver follows the probe in $dd_entry and the exception in $dd_catch.
         const RECEIVER_PATTERN =
-            /\$dd_entry\(\$dd_p\d+, ([^,)]+)|\$dd_return\(\$dd_p\d+, (?:\$dd_rv\d+|undefined), ([^,)]+)|\$dd_throw\(\$dd_p\d+, \$dd_e, ([^,)]+)|\$dd_catch\('[^']*', \$dd_e, ([^,)]+)/g;
+            /\$dd_entry\(\$dd_p\d+, ([^,)]+)|\$dd_catch\('[^']*', \$dd_e, ([^,)]+)/g;
         const getReceivers = (code: string) => {
             const matches = code.matchAll(RECEIVER_PATTERN);
             return Array.from(matches, (match) => match.slice(1).find(Boolean));
@@ -1009,7 +1006,7 @@ describe('transformCode', () => {
             });
 
             expect(result.code).toContain('$dd_entry($dd_p0, this, {a, b})');
-            expect(result.code).toContain('$dd_return($dd_p0, $dd_rv0, this, {a, b}, {c})');
+            expect(result.code).toContain('$dd_return($dd_p0, $dd_rv0, {c})');
         });
 
         it('should omit local captures when there are no locals', () => {
@@ -1019,8 +1016,57 @@ describe('transformCode', () => {
             });
 
             expect(result.code).toContain('$dd_entry($dd_p0, this, {a, b})');
-            expect(result.code).toContain('$dd_return($dd_p0, $dd_rv0, this, {a, b})');
+            expect(result.code).toContain('$dd_return($dd_p0, $dd_rv0)');
         });
+
+        it('should pass the args again, after the locals, when a parameter is reassigned', () => {
+            const result = transformCode({
+                ...BASE_OPTIONS,
+                code: 'function f(a, b) { const c = 1; a += c; return a + b; }',
+            });
+
+            expect(result.code).toContain('$dd_return($dd_p0, $dd_rv0, {c}, {a, b})');
+            expect(result.code).toContain('$dd_throw($dd_p0, $dd_e, {a, b})');
+        });
+
+        const typeScriptTargetCases = [
+            { description: 'a non-null assertion', code: 'a! = 2;', expected: true },
+            { description: 'a type assertion', code: '(a as number) = 2;', expected: true },
+            {
+                description: 'a satisfies expression',
+                code: '(a satisfies number) = 2;',
+                expected: true,
+            },
+            { description: 'an update', code: 'a!++;', expected: true },
+            { description: 'an array pattern', code: '[a!] = [2];', expected: true },
+            { description: 'an object pattern', code: '({ x: a! } = { x: 2 });', expected: true },
+            {
+                description: 'a default value in a pattern',
+                code: '[(a as number) = 2] = [];',
+                expected: true,
+            },
+            { description: 'a rest element', code: '[...(a as any)] = [2];', expected: true },
+            { description: 'a for-of loop', code: 'for ((a as any) of [2]) {}', expected: true },
+            {
+                description: 'only a read',
+                code: 'use(a!, a as number, { x: a! });',
+                expected: false,
+            },
+        ];
+
+        test.each(typeScriptTargetCases)(
+            'should detect reassignments through $description',
+            ({ code, expected }) => {
+                const result = transformCode({
+                    ...BASE_OPTIONS,
+                    code: `function f(a?: any) { ${code} return a; }`,
+                });
+
+                expect(result.code.includes('$dd_return($dd_p0, $dd_rv0, void 0, {a})')).toBe(
+                    expected,
+                );
+            },
+        );
 
         it('should omit both helpers when there are no params and no locals', () => {
             const result = transformCode({
@@ -1586,11 +1632,11 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function getTime() {let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.ts;getTime');",
+                    "function getTime() {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;getTime');",
                     '  try {',
                     '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this); return ($dd_rv0 = Date.now(), $dd_p0 ? $dd_return($dd_p0, $dd_rv0, this) : $dd_rv0); ',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this); throw $dd_e; }',
+                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this); return ($dd_rv0 = Date.now(), $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); ',
+                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
                     '}',
                 ),
             );
@@ -1604,11 +1650,11 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function getTime() {let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.ts;getTime');",
+                    "function getTime() {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;getTime');",
                     '  try {',
                     '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this); const now = Date.now(); return ($dd_rv0 = now, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, this, undefined, {now}) : $dd_rv0); ',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this); throw $dd_e; }',
+                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this); const now = Date.now(); return ($dd_rv0 = now, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {now}) : $dd_rv0); ',
+                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
                     '}',
                 ),
             );
@@ -1622,11 +1668,11 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function add(a, b) {let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.ts;add');",
+                    "function add(a, b) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;add');",
                     '  try {',
                     '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b}); return ($dd_rv0 = a + b, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, this, {a, b}) : $dd_rv0); ',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this, {a, b}); throw $dd_e; }',
+                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b}); return ($dd_rv0 = a + b, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); ',
+                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
                     '}',
                 ),
             );
@@ -1641,11 +1687,11 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function add(a, b) {let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.ts;add');",
+                    "function add(a, b) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;add');",
                     '  try {',
                     '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b}); return ($dd_rv0 = a + b, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, this, {a, b}) : $dd_rv0); ',
-                    "  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this, {a, b}); if (globalThis.$dd_catch !== void 0) $dd_catch('src/utils.ts;add', $dd_e, this, {a, b}); throw $dd_e; }",
+                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b}); return ($dd_rv0 = a + b, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); ',
+                    "  } catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('src/utils.ts;add', $dd_e, this, {a, b}, $dd_p0); throw $dd_e; }",
                     '}',
                 ),
             );
@@ -1659,7 +1705,7 @@ describe('transformCode', () => {
             });
 
             expect(result.code).toContain(
-                "catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this); if (globalThis.$dd_catch !== void 0) $dd_catch('src/utils.ts;getTime', $dd_e, this); throw $dd_e; }",
+                "catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('src/utils.ts;getTime', $dd_e, this, void 0, $dd_p0); throw $dd_e; }",
             );
         });
 
@@ -1671,11 +1717,11 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function add(a, b) {let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.ts;add');",
+                    "function add(a, b) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;add');",
                     '  try {',
                     '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b}); const sum = a + b; return ($dd_rv0 = sum, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, this, {a, b}, {sum}) : $dd_rv0); ',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this, {a, b}); throw $dd_e; }',
+                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b}); const sum = a + b; return ($dd_rv0 = sum, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {sum}) : $dd_rv0); ',
+                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
                     '}',
                 ),
             );
@@ -1689,11 +1735,11 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function f(flag) {let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.ts;f');",
+                    "function f(flag) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;f');",
                     '  try {',
                     '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {flag}); if (flag) { return ($dd_rv0 = 1, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, this, {flag}) : $dd_rv0); } const later = 2; return ($dd_rv0 = later, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, this, {flag}, {later}) : $dd_rv0); ',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this, {flag}); throw $dd_e; }',
+                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {flag}); if (flag) { return ($dd_rv0 = 1, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); } const later = 2; return ($dd_rv0 = later, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {later}) : $dd_rv0); ',
+                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
                     '}',
                 ),
             );
@@ -1707,12 +1753,12 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function f() {let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.ts;f');",
+                    "function f() {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;f');",
                     '  try {',
                     '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this); let a = 1; if (a) { if ($dd_p0) $dd_return($dd_p0, undefined, this); return; let a = 2; return ($dd_rv0 = a, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, this, undefined, {a}) : $dd_rv0); } ',
-                    '    if ($dd_p0) $dd_return($dd_p0, undefined, this, undefined, {a});',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this); throw $dd_e; }',
+                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this); let a = 1; if (a) { if ($dd_p0) $dd_return($dd_p0); return; let a = 2; return ($dd_rv0 = a, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {a}) : $dd_rv0); } ',
+                    '    if ($dd_p0) $dd_return($dd_p0, void 0, {a});',
+                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
                     '}',
                 ),
             );
@@ -1727,13 +1773,13 @@ describe('transformCode', () => {
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
                     'const double = (x) => {',
-                    "  let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.ts;double');",
+                    "  let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;double');",
                     '  try {',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});',
                     '    const $dd_rv0 = x * 2;',
-                    '    if ($dd_p0) $dd_return($dd_p0, $dd_rv0, this, {x});',
+                    '    if ($dd_p0) $dd_return($dd_p0, $dd_rv0);',
                     '    return $dd_rv0;',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this, {x}); throw $dd_e; }',
+                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
                     '};',
                 ),
             );
@@ -1748,13 +1794,13 @@ describe('transformCode', () => {
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
                     'const getObj = (x) => {',
-                    "  let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.ts;getObj');",
+                    "  let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;getObj');",
                     '  try {',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});',
                     '    const $dd_rv0 = {key: x};',
-                    '    if ($dd_p0) $dd_return($dd_p0, $dd_rv0, this, {x});',
+                    '    if ($dd_p0) $dd_return($dd_p0, $dd_rv0);',
                     '    return $dd_rv0;',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this, {x}); throw $dd_e; }',
+                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
                     '};',
                 ),
             );
@@ -1779,13 +1825,13 @@ describe('transformCode', () => {
                     'class B extends A {',
                     '  constructor(items) {let $dd_t;',
                     '    ($dd_t = super(items.map((x) => {',
-                    "      let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.ts;B.constructor/<anonymous>');",
+                    "      let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;B.constructor/<anonymous>');",
                     '      try {',
                     '        if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, $dd_t, {x});',
                     '        const $dd_rv0 = x * 2;',
-                    '        if ($dd_p0) $dd_return($dd_p0, $dd_rv0, $dd_t, {x});',
+                    '        if ($dd_p0) $dd_return($dd_p0, $dd_rv0, void 0, void 0, $dd_t);',
                     '        return $dd_rv0;',
-                    '      } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, $dd_t, {x}); throw $dd_e; }',
+                    '      } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, void 0, $dd_t); throw $dd_e; }',
                     '    })));',
                     '  }',
                     '}',
@@ -1813,13 +1859,13 @@ describe('transformCode', () => {
                     'class B extends A {',
                     '  constructor(args) {let $dd_t;',
                     '    const init = () => {',
-                    "      let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.ts;B.constructor/init');",
+                    "      let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;B.constructor/init');",
                     '      try {',
                     '        if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, $dd_t);',
                     '        const $dd_rv0 = ($dd_t = super(args));',
-                    '        if ($dd_p0) $dd_return($dd_p0, $dd_rv0, $dd_t);',
+                    '        if ($dd_p0) $dd_return($dd_p0, $dd_rv0, void 0, void 0, $dd_t);',
                     '        return $dd_rv0;',
-                    '      } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, $dd_t); throw $dd_e; }',
+                    '      } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, void 0, $dd_t); throw $dd_e; }',
                     '    };',
                     '    init();',
                     '  }',
@@ -1836,12 +1882,12 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function log(msg) {let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.ts;log');",
+                    "function log(msg) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;log');",
                     '  try {',
                     '    let $dd_rv0;',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {msg}); console.log(msg); ',
-                    '    if ($dd_p0) $dd_return($dd_p0, undefined, this, {msg});',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this, {msg}); throw $dd_e; }',
+                    '    if ($dd_p0) $dd_return($dd_p0);',
+                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
                     '}',
                 ),
             );
@@ -1855,11 +1901,11 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function abs(x) {let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.ts;abs');",
+                    "function abs(x) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;abs');",
                     '  try {',
                     '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x}); if (x < 0) { return ($dd_rv0 = -x, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, this, {x}) : $dd_rv0); } return ($dd_rv0 = x, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, this, {x}) : $dd_rv0); ',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this, {x}); throw $dd_e; }',
+                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x}); if (x < 0) { return ($dd_rv0 = -x, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); } return ($dd_rv0 = x, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); ',
+                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
                     '}',
                 ),
             );
@@ -1873,12 +1919,12 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function earlyExit(x) {let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.ts;earlyExit');",
+                    "function earlyExit(x) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;earlyExit');",
                     '  try {',
                     '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x}); if (!x) { if ($dd_p0) $dd_return($dd_p0, undefined, this, {x}); return; } console.log(x); ',
-                    '    if ($dd_p0) $dd_return($dd_p0, undefined, this, {x});',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this, {x}); throw $dd_e; }',
+                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x}); if (!x) { if ($dd_p0) $dd_return($dd_p0); return; } console.log(x); ',
+                    '    if ($dd_p0) $dd_return($dd_p0);',
+                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
                     '}',
                 ),
             );
@@ -1892,12 +1938,12 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function earlyExit(x) {let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.ts;earlyExit');",
+                    "function earlyExit(x) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;earlyExit');",
                     '  try {',
                     '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x}); if (!x) { if ($dd_p0) $dd_return($dd_p0, undefined, this, {x}); return; } console.log(x); ',
-                    '    if ($dd_p0) $dd_return($dd_p0, undefined, this, {x});',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this, {x}); throw $dd_e; }',
+                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x}); if (!x) { if ($dd_p0) $dd_return($dd_p0); return; } console.log(x); ',
+                    '    if ($dd_p0) $dd_return($dd_p0);',
+                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
                     '}',
                 ),
             );
@@ -1919,17 +1965,17 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    "function sign(x) {let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.ts;sign');",
+                    "function sign(x) {let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.ts;sign');",
                     '  try {',
                     '    let $dd_rv0;',
                     '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});',
                     '    if (x > 0) {',
-                    '      return ($dd_rv0 = 1, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, this, {x}) : $dd_rv0);',
+                    '      return ($dd_rv0 = 1, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0);',
                     '    } else {',
-                    '      return ($dd_rv0 = -1, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, this, {x}) : $dd_rv0);',
+                    '      return ($dd_rv0 = -1, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0);',
                     '    }',
                     '',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this, {x}); throw $dd_e; }',
+                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
                     '}',
                 ),
             );

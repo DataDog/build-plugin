@@ -32,6 +32,7 @@ interface InvocationHandle {
 
 interface EntryRecord {
     handle: InvocationHandle;
+    self: unknown;
     args: Record<string, unknown> | undefined;
 }
 
@@ -39,7 +40,9 @@ interface ExitRecord {
     kind: 'return' | 'throw';
     handle: InvocationHandle | undefined;
     value: unknown;
+    // Only passed when they may differ from the entry's.
     args: Record<string, unknown> | undefined;
+    self: unknown;
     locals: Record<string, unknown> | undefined;
 }
 
@@ -59,16 +62,16 @@ interface RuntimeHooks {
     $dd_entry: EntryHook;
     $dd_return: (
         handle: unknown,
-        value: unknown,
-        self: unknown,
-        args?: Record<string, unknown>,
+        value?: unknown,
         locals?: Record<string, unknown>,
+        args?: Record<string, unknown>,
+        self?: unknown,
     ) => unknown;
     $dd_throw: (
         handle: unknown,
         error: unknown,
-        self: unknown,
         args?: Record<string, unknown>,
+        self?: unknown,
     ) => void;
 }
 
@@ -95,26 +98,28 @@ const createProbeRuntime = (
             }
             const handle: InvocationHandle = { id: nextHandleId, enteredWith: args };
             nextHandleId += 1;
-            runtime.entries.push({ handle, args });
+            runtime.entries.push({ handle, self, args });
             return handle;
         },
-        $dd_return: (handle, value, self, args, locals) => {
+        $dd_return: (handle, value, locals, args, self) => {
             const record: ExitRecord = {
                 kind: 'return',
                 handle: handle as InvocationHandle | undefined,
                 value,
                 args,
+                self,
                 locals,
             };
             runtime.exits.push(record);
             return value;
         },
-        $dd_throw: (handle, error, self, args) => {
+        $dd_throw: (handle, error, args, self) => {
             const record: ExitRecord = {
                 kind: 'throw',
                 handle: handle as InvocationHandle | undefined,
                 value: error,
                 args,
+                self,
                 locals: undefined,
             };
             runtime.exits.push(record);
@@ -248,8 +253,8 @@ describe('invocation handle forwarding', () => {
 
         it('should pass the error and a parameter named e to $dd_throw separately', () => {
             // A generated catch binding named `e` would shadow the parameter in the
-            // arguments object passed to `$dd_throw`.
-            const code = "function f(e) { throw new Error('boom'); }";
+            // arguments object passed to `$dd_throw`, which gets them because `e` is reassigned.
+            const code = "function f(e) { e += 1; throw new Error('boom'); }";
             const script = 'try { f(1); } catch (caught) { out.result = caught; }';
             const { runtime, output } = runInstrumented(code, script, true);
 
@@ -258,7 +263,7 @@ describe('invocation handle forwarding', () => {
             const exit = runtime.exits[0];
 
             expect(exit.kind).toBe('throw');
-            expect(exit.args).toEqual({ e: 1 });
+            expect(exit.args).toEqual({ e: 2 });
             const thrownText = String(exit.value);
             expect(thrownText).toBe('Error: boom');
             // The caller receives the same error object `$dd_throw` was given.
@@ -390,6 +395,150 @@ describe('invocation handle forwarding', () => {
             expect(exitA.handle).toBe(entryA.handle);
             expect(exitB.kind).toBe('throw');
             expect(exitB.handle).toBe(entryB.handle);
+        });
+    });
+
+    describe('arguments and receiver at exit', () => {
+        const cases = [
+            {
+                description: 'leave out the arguments when no parameter is reassigned',
+                code: 'function f(a, b) { const sum = a + b; return sum; }',
+                script: 'out.result = f(1, 2);',
+                expected: { kind: 'return', args: undefined, locals: { sum: 3 } },
+            },
+            {
+                description: 'pass the arguments again when a parameter is reassigned',
+                code: 'function f(a, b) { a = a * 10; return a + b; }',
+                script: 'out.result = f(1, 2);',
+                expected: { kind: 'return', args: { a: 10, b: 2 }, locals: undefined },
+            },
+            {
+                description:
+                    'pass the arguments again when a nested function reassigns a parameter',
+                code: 'function f(a) { const set = () => { a = 5; }; set(); return a; }',
+                script: 'out.result = f(1);',
+                expected: { kind: 'return', args: { a: 5 }, locals: { set: expect.any(Function) } },
+            },
+            {
+                description: 'pass the arguments again when sloppy-mode arguments alias them',
+                code: 'function f(a) { arguments[0] = 7; return a; }',
+                script: 'out.result = f(1);',
+                expected: { kind: 'return', args: { a: 7 }, locals: undefined },
+            },
+            {
+                description: 'pass the arguments again when a parameter is incremented',
+                code: 'function f(a) { a++; return a; }',
+                script: 'out.result = f(1);',
+                expected: { kind: 'return', args: { a: 2 }, locals: undefined },
+            },
+            {
+                description:
+                    'pass the arguments again when a destructuring assignment sets a parameter',
+                code: 'function f(a, source) { ({ a } = source); return a; }',
+                script: 'out.result = f(1, { a: 3 });',
+                expected: { kind: 'return', args: { a: 3, source: { a: 3 } }, locals: undefined },
+            },
+            {
+                description: 'pass the arguments again when a loop assigns a parameter',
+                code: 'function f(a) { for (a of [4, 5]) {} return a; }',
+                script: 'out.result = f(1);',
+                expected: { kind: 'return', args: { a: 5 }, locals: undefined },
+            },
+            {
+                description: 'pass the arguments again when var redeclares a parameter',
+                code: 'function f(a) { var a = 6; return a; }',
+                script: 'out.result = f(1);',
+                expected: { kind: 'return', args: { a: 6 }, locals: undefined },
+            },
+            {
+                description: 'pass the arguments again when a destructured parameter is reassigned',
+                code: 'function f({ a }) { a = 8; return a; }',
+                script: 'out.result = f({ a: 1 });',
+                expected: { kind: 'return', args: { a: 8 }, locals: undefined },
+            },
+            {
+                description: 'pass the arguments again when a direct eval may reassign a parameter',
+                code: 'function f(a) { eval("a = 9"); return a; }',
+                script: 'out.result = f(1);',
+                expected: { kind: 'return', args: { a: 9 }, locals: undefined },
+            },
+            {
+                description:
+                    'pass the arguments again when an escaped eval may reassign a parameter',
+                code: 'function f(a) { \\u0065val("a = 9"); return a; }',
+                script: 'out.result = f(1);',
+                expected: { kind: 'return', args: { a: 9 }, locals: undefined },
+            },
+            {
+                description: 'pass the arguments again when a nested arrow writes to arguments',
+                code: 'function f(a) { const set = () => { arguments[0] = 4; }; set(); return a; }',
+                script: 'out.result = f(1);',
+                expected: { kind: 'return', args: { a: 4 }, locals: { set: expect.any(Function) } },
+            },
+            {
+                description: 'leave out the arguments when only strings mention arguments or eval',
+                code: "function f(a) { return a + '\\u00a0 arguments eval'; }",
+                script: 'out.result = f(1);',
+                expected: { kind: 'return', args: undefined, locals: undefined },
+            },
+            {
+                description: 'pass the arguments again when a nested function mentions arguments',
+                code: 'function f(a) { const g = function () { return arguments; }; return a; }',
+                script: 'out.result = f(1);',
+                expected: { kind: 'return', args: { a: 1 }, locals: { g: expect.any(Function) } },
+            },
+            {
+                description:
+                    'leave out the arguments when only a catch binding with the same name is assigned',
+                code: 'function f(a) { try { throw 1; } catch (a) { a = 2; } return a; }',
+                script: 'out.result = f(1);',
+                expected: { kind: 'return', args: undefined, locals: undefined },
+            },
+            {
+                description: 'pass the arguments again to $dd_throw when a parameter is reassigned',
+                code: "function f(a) { a = 'changed'; throw new Error(a); }",
+                script: 'try { f(1); } catch (error) { out.result = error.message; }',
+                expected: { kind: 'throw', args: { a: 'changed' }, locals: undefined },
+            },
+        ];
+
+        test.each(cases)('should $description', ({ code, script, expected }) => {
+            const { runtime } = runInstrumented(code, script, true);
+            const exit = runtime.exits.at(-1);
+
+            expect(exit).toEqual(expect.objectContaining(expected));
+            expect(exit?.self).toBeUndefined();
+        });
+
+        it('should pass undefined for placeholders when a local named undefined shadows it', () => {
+            const code = 'function f(a) { const x = 1; { let undefined = 5; return; } }';
+            const { runtime } = runInstrumented(code, 'out.result = f(1);', true);
+
+            expect(runtime.exits).toHaveLength(1);
+            expect(runtime.exits[0].value).toBeUndefined();
+            expect(runtime.exits[0].locals).toEqual(expect.objectContaining({ x: 1 }));
+        });
+
+        it('should pass the arguments and then the receiver when an arrow in a derived constructor reassigns a parameter', () => {
+            const code =
+                'class A {} class B extends A { constructor() { const init = (n) => { n += 1; super(); return n; }; init(1); } }';
+            const { runtime, output } = runInstrumented(code, 'out.instance = new B();', true);
+
+            expect(runtime.exits).toHaveLength(1);
+            expect(runtime.exits[0].args).toEqual({ n: 2 });
+            expect(runtime.exits[0].self).toBe(output.instance);
+        });
+
+        it('should pass the receiver again when an arrow in a derived constructor sets it', () => {
+            const code =
+                'class A {} class B extends A { constructor() { const init = () => super(); init(); } }';
+            const script = 'out.instance = new B();';
+            const { runtime, output } = runInstrumented(code, script, true);
+
+            expect(runtime.entries).toHaveLength(1);
+            expect(runtime.entries[0].self).toBeUndefined();
+            expect(runtime.exits).toHaveLength(1);
+            expect(runtime.exits[0].self).toBe(output.instance);
         });
     });
 
