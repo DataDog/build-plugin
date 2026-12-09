@@ -5,6 +5,7 @@
 import { existsSync, outputFileSync, readFileSync, rmSync } from '@dd/core/helpers/fs';
 import { getTempWorkingDir } from '@dd/tests/_jest/helpers/env';
 import { getMockLogger } from '@dd/tests/_jest/helpers/mocks';
+import { EventEmitter } from 'events';
 import http from 'http';
 import type { AddressInfo } from 'net';
 import path from 'path';
@@ -48,6 +49,26 @@ describe('recordDevServerState', () => {
 
         await close(httpServer);
         expect(existsSync(statePath)).toBe(false);
+    });
+
+    test.each([
+        { address: '0.0.0.0', family: 'IPv4', url: 'http://localhost:5173' },
+        { address: '::', family: 'IPv6', url: 'http://localhost:5173' },
+        { address: '192.168.1.5', family: 'IPv4', url: 'http://192.168.1.5:5173' },
+        { address: 'fe80::1', family: 'IPv6', url: 'http://[fe80::1]:5173' },
+    ])('Should record $url for a server bound to $address', ({ address, family, url }) => {
+        const httpServer = Object.assign(new EventEmitter(), {
+            address: () => ({ address, family, port: 5173 }),
+        });
+        recordDevServerState(
+            fakeServer(httpServer as unknown as http.Server),
+            root,
+            getMockLogger(),
+        );
+
+        httpServer.emit('listening');
+
+        expect(JSON.parse(readFileSync(statePath)).url).toBe(url);
     });
 
     test("Should leave another server's record in place on close", async () => {

@@ -14,6 +14,9 @@ import type { ViteDevServer } from 'vite';
  */
 export const DEV_SERVER_STATE_PATH = 'node_modules/.datadog-apps/dev-server.json';
 
+// Addresses `localhost` reaches: the wildcards and the loopbacks.
+const LOCALHOST_ADDRESSES = new Set(['::', '0.0.0.0', '::1', '127.0.0.1']);
+
 export interface DevServerState {
     url: string;
     /** The server's Vite mode, so `datadog-apps run --verify` only reuses a dev-verify server. */
@@ -41,8 +44,13 @@ export function recordDevServerState(server: ViteDevServer, root: string, log: L
             return;
         }
         const protocol = server.config.server.https ? 'https' : 'http';
+        const host = LOCALHOST_ADDRESSES.has(address.address)
+            ? 'localhost'
+            : address.family === 'IPv6'
+              ? `[${address.address}]`
+              : address.address;
         const state: DevServerState = {
-            url: `${protocol}://localhost:${address.port}`,
+            url: `${protocol}://${host}:${address.port}`,
             mode: server.config.mode,
             id: randomUUID(),
         };

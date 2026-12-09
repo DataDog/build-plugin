@@ -947,6 +947,15 @@ function buildFunctionMap(backendFunctions: BackendFunction[]): Map<string, Back
 
 const toPosixPath = (filePath: string) => filePath.replace(/\\/g, '/');
 
+function isInside(root: string, target: string): boolean {
+    const relativePath = path.relative(root, target);
+    return !(
+        relativePath === '..' ||
+        relativePath.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(relativePath)
+    );
+}
+
 /**
  * Finds a function by its file and export name. `loadBackendFile` runs the file through the same
  * transform a frontend import does, which registers its exports, so the file needs no importer.
@@ -966,17 +975,12 @@ async function findFunctionByFile(
         throw new HttpError(400, 'Missing or invalid file or exportName');
     }
     const absolutePath = path.resolve(projectRoot, file);
-    const relativePath = path.relative(projectRoot, absolutePath);
-    if (
-        relativePath === '..' ||
-        relativePath.startsWith(`..${path.sep}`) ||
-        path.isAbsolute(relativePath) ||
-        !BACKEND_FILE_RE.test(absolutePath)
-    ) {
-        throw new HttpError(
-            400,
-            `"${file}" is not a .backend.ts, .tsx, .js or .jsx file inside the project.`,
-        );
+    const notInProject = new HttpError(
+        400,
+        `"${file}" is not a .backend.ts, .tsx, .js or .jsx file inside the project.`,
+    );
+    if (!isInside(projectRoot, absolutePath) || !BACKEND_FILE_RE.test(absolutePath)) {
+        throw notInProject;
     }
     if (!loadBackendFile) {
         throw new HttpError(404, 'This dev server cannot run a backend function by file.');
@@ -987,11 +991,18 @@ async function findFunctionByFile(
     } catch {
         throw new HttpError(404, `File "${file}" not found`);
     }
+    // A symlink inside the project can point outside it.
+    if (!isInside(await realpath(projectRoot), realFilePath)) {
+        throw notInProject;
+    }
     await loadBackendFile(absolutePath);
-    // Vite registers a file under its real path, as it resolves symlinks.
-    const functions = getBackendFunctions().filter(
-        (f) => toPosixPath(f.absolutePath) === toPosixPath(realFilePath),
-    );
+    const inFile = (filePath: string) =>
+        getBackendFunctions().filter((f) => toPosixPath(f.absolutePath) === toPosixPath(filePath));
+    // Vite registers a file under its real path, unless `resolve.preserveSymlinks` is on.
+    let functions = inFile(absolutePath);
+    if (functions.length === 0) {
+        functions = inFile(realFilePath);
+    }
     const exportNames = functions.map((f) => f.name);
     if (functions.length === 0) {
         throw new HttpError(404, `"${file}" exports no backend functions`);

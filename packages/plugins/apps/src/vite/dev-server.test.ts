@@ -1,7 +1,6 @@
 // Unless explicitly stated otherwise all files in this repository are licensed under the MIT License.
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
-
 import { getAuthenticatedRequest } from '@dd/apps-plugin/auth';
 import { createBackendStaticChecks } from '@dd/apps-plugin/backend/ast-parsing/run-backend-static-checks';
 import { buildBackendFunctions } from '@dd/apps-plugin/vite/build-backend-functions';
@@ -30,9 +29,10 @@ import type {
 import { createChildProcessExecutor } from '@dd/apps-plugin/vite/local-execution-process';
 import { FunctionThrewError } from '@dd/apps-plugin/vite/local-execution-shared';
 import { DEFAULT_TIMEOUT_MS, withTimeout } from '@dd/apps-plugin/vite/local-execution';
-import { rmSync } from '@dd/core/helpers/fs';
+import { outputFileSync, rmSync } from '@dd/core/helpers/fs';
 import type { AuthOptionsWithDefaults, RequestOpts } from '@dd/core/types';
 import { importFixtureConnectionLabels } from '@dd/tests/_jest/helpers/connectionLabels';
+import { getTempWorkingDir } from '@dd/tests/_jest/helpers/env';
 import {
     createMockRequest,
     createMockResponse,
@@ -40,6 +40,7 @@ import {
     mockLogFn,
 } from '@dd/tests/_jest/helpers/mocks';
 import { emitModuleParsed } from '@dd/tests/_jest/helpers/moduleParsed';
+import { symlinkSync } from 'fs';
 import type { IncomingHttpHeaders, IncomingMessage } from 'http';
 import nock from 'nock';
 import { fork } from 'node:child_process';
@@ -338,6 +339,7 @@ function createTestMiddleware(
         connectionEnvId?: CreateDevServerMiddlewareArgs[13];
         executeLocally?: CreateDevServerMiddlewareArgs[14];
         configuredAllowedConnectionIds?: CreateDevServerMiddlewareArgs[15];
+        loadBackendFile?: CreateDevServerMiddlewareArgs[16];
     } = {},
 ): ReturnType<typeof createDevServerMiddleware> {
     return createDevServerMiddleware(
@@ -359,6 +361,7 @@ function createTestMiddleware(
         overrides.connectionEnvId,
         overrides.executeLocally ?? mockExecuteLocally,
         overrides.configuredAllowedConnectionIds ?? [],
+        overrides.loadBackendFile,
     );
 }
 
@@ -2899,6 +2902,80 @@ describe('Dev Server Middleware', () => {
 
             expect(newRes.statusCode).toBe(200);
             expect(newRes.getBody()).toContain('// greetV2 code');
+        });
+    });
+
+    describe('run by file through a symlink', () => {
+        let root: string;
+        let outside: string;
+        const loadBackendFile = jest.fn(async () => {});
+
+        beforeEach(() => {
+            const seed = `dev-server-symlink-${Date.now()}`;
+            root = getTempWorkingDir(`${seed}-project`);
+            outside = getTempWorkingDir(`${seed}-outside`);
+            outputFileSync(`${root}/real.backend.ts`, 'export async function greet() {}');
+            outputFileSync(`${outside}/outside.backend.ts`, 'export async function greet() {}');
+            symlinkSync(`${root}/real.backend.ts`, `${root}/link.backend.ts`);
+            symlinkSync(`${outside}/outside.backend.ts`, `${root}/escape.backend.ts`);
+        });
+
+        afterEach(() => {
+            rmSync(root);
+            rmSync(outside);
+        });
+
+        const runByFile = async (
+            file: string,
+            registeredPath: string,
+        ): Promise<{ statusCode: number; body: { success: boolean; error?: string } }> => {
+            const middleware = createTestMiddleware({
+                projectRoot: root,
+                loadBackendFile,
+                getBackendFunctions: () => [
+                    {
+                        relativePath: 'link',
+                        name: 'greet',
+                        absolutePath: registeredPath,
+                        allowedConnectionIds: [],
+                    },
+                ],
+            });
+            const req = createMockRequest('/__dd/executeAction', {
+                file,
+                exportName: 'greet',
+                args: ['world'],
+            });
+            const res = createMockResponse();
+            middleware(req, res, jest.fn());
+            await res.done;
+            return { statusCode: res.statusCode, body: JSON.parse(res.getBody()) };
+        };
+
+        test('Should refuse a symlink inside the project that points outside it', async () => {
+            const { statusCode, body } = await runByFile(
+                'escape.backend.ts',
+                `${outside}/outside.backend.ts`,
+            );
+
+            expect(statusCode).toBe(400);
+            expect(body.error).toBe(
+                '"escape.backend.ts" is not a .backend.ts, .tsx, .js or .jsx file inside the project.',
+            );
+            expect(loadBackendFile).not.toHaveBeenCalled();
+        });
+
+        test('Should find a function Vite registered under the symlink path, as with preserveSymlinks', async () => {
+            mockRuntimeContextHydration();
+            mockExecutorReturning((arg) => arg);
+
+            const { statusCode, body } = await runByFile(
+                'link.backend.ts',
+                `${root}/link.backend.ts`,
+            );
+
+            expect(statusCode).toBe(200);
+            expect(body).toEqual({ success: true, result: { data: 'world' } });
         });
     });
 });
