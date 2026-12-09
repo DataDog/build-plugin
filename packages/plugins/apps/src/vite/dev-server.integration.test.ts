@@ -442,12 +442,34 @@ describe('Dev Server Middleware — real end-to-end local execution', () => {
         expect(res.statusCode).toBe(200);
     }, 30000);
 
+    test("Should run a file's only export when the request names none", async () => {
+        const req = createMockRequest('/__dd/executeAction', {
+            file: 'runByFileOnly.backend.ts',
+            args: [21],
+        });
+        const res = createMockResponse();
+
+        server.middlewares(req, res, jest.fn());
+        await res.done;
+
+        expect(JSON.parse(res.getBody())).toEqual({ success: true, result: { data: 42 } });
+        expect(res.statusCode).toBe(200);
+    }, 30000);
+
     test.each([
         {
             description: 'an unknown export',
             body: { file: 'runByFile.backend.ts', exportName: 'missing' },
             statusCode: 404,
-            error: '"runByFile.backend.ts" has no exported backend function "missing"',
+            error: '"runByFile.backend.ts" has no exported backend function "missing". Its exports: add, subtract.',
+            exports: ['add', 'subtract'],
+        },
+        {
+            description: 'no export name for a file with several',
+            body: { file: 'runByFile.backend.ts' },
+            statusCode: 400,
+            error: '"runByFile.backend.ts" exports several backend functions (add, subtract). Name one, as file#export.',
+            exports: ['add', 'subtract'],
         },
         {
             description: 'a missing file',
@@ -468,22 +490,29 @@ describe('Dev Server Middleware — real end-to-end local execution', () => {
             error: '"helper.ts" is not a .backend.ts, .tsx, .js or .jsx file inside the project.',
         },
         {
-            description: 'no export name',
-            body: { file: 'runByFile.backend.ts' },
+            description: 'an empty export name',
+            body: { file: 'runByFile.backend.ts', exportName: '' },
             statusCode: 400,
             error: 'Missing or invalid file or exportName',
         },
-    ])('Should refuse to run $description by file', async ({ body, statusCode, error }) => {
-        nock.cleanAll();
-        const req = createMockRequest('/__dd/executeAction', { ...body, args: [] });
-        const res = createMockResponse();
+    ])(
+        'Should refuse to run $description by file',
+        async ({ body, statusCode, error, exports }) => {
+            nock.cleanAll();
+            const req = createMockRequest('/__dd/executeAction', { ...body, args: [] });
+            const res = createMockResponse();
 
-        server.middlewares(req, res, jest.fn());
-        await res.done;
+            server.middlewares(req, res, jest.fn());
+            await res.done;
 
-        expect(JSON.parse(res.getBody())).toEqual({ success: false, error });
-        expect(res.statusCode).toBe(statusCode);
-    });
+            expect(JSON.parse(res.getBody())).toEqual({
+                success: false,
+                error,
+                ...(exports && { exports }),
+            });
+            expect(res.statusCode).toBe(statusCode);
+        },
+    );
 
     // Uses noSdkFunc since every other function here already has a warm moduleGraph node from
     // an earlier test, which would mask this invariant: on a cold entry, Vite only registers

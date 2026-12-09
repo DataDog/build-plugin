@@ -647,8 +647,17 @@ function sendJson(res: ServerResponse, statusCode: number, body: unknown): void 
 /**
  * Send a JSON error response.
  */
-function sendError(res: ServerResponse, statusCode: number, message: string): void {
-    const body = { success: false, error: message } satisfies ExecuteActionResponse;
+function sendError(
+    res: ServerResponse,
+    statusCode: number,
+    message: string,
+    exportNames?: string[],
+): void {
+    const body = {
+        success: false,
+        error: message,
+        ...(exportNames && { exports: exportNames }),
+    } satisfies ExecuteActionResponse;
     sendJson(res, statusCode, body);
 }
 
@@ -689,7 +698,12 @@ function handleHttpError(res: ServerResponse, error: unknown, log?: Logger, labe
     if (log && label) {
         log.debug(`Error handling ${label}: ${message}`);
     }
-    sendError(res, statusCode, message);
+    sendError(
+        res,
+        statusCode,
+        message,
+        error instanceof ExportNotFoundError ? error.exportNames : undefined,
+    );
 }
 
 class HttpError extends Error {
@@ -698,6 +712,16 @@ class HttpError extends Error {
         message: string,
     ) {
         super(message);
+    }
+}
+
+class ExportNotFoundError extends HttpError {
+    constructor(
+        statusCode: number,
+        message: string,
+        readonly exportNames: string[],
+    ) {
+        super(statusCode, message);
     }
 }
 
@@ -934,7 +958,11 @@ async function findFunctionByFile(
     loadBackendFile: ((absolutePath: string) => Promise<void>) | undefined,
 ): Promise<BackendFunction> {
     const { file, exportName } = request;
-    if (!file || typeof file !== 'string' || !exportName || typeof exportName !== 'string') {
+    if (
+        !file ||
+        typeof file !== 'string' ||
+        (exportName !== undefined && (!exportName || typeof exportName !== 'string'))
+    ) {
         throw new HttpError(400, 'Missing or invalid file or exportName');
     }
     const absolutePath = path.resolve(projectRoot, file);
@@ -961,11 +989,30 @@ async function findFunctionByFile(
     }
     await loadBackendFile(absolutePath);
     // Vite registers a file under its real path, as it resolves symlinks.
-    const func = getBackendFunctions().find(
-        (f) => f.name === exportName && toPosixPath(f.absolutePath) === toPosixPath(realFilePath),
+    const functions = getBackendFunctions().filter(
+        (f) => toPosixPath(f.absolutePath) === toPosixPath(realFilePath),
     );
+    const exportNames = functions.map((f) => f.name);
+    if (functions.length === 0) {
+        throw new HttpError(404, `"${file}" exports no backend functions`);
+    }
+    if (exportName === undefined) {
+        if (functions.length === 1) {
+            return functions[0];
+        }
+        throw new ExportNotFoundError(
+            400,
+            `"${file}" exports several backend functions (${exportNames.join(', ')}). Name one, as file#export.`,
+            exportNames,
+        );
+    }
+    const func = functions.find((f) => f.name === exportName);
     if (!func) {
-        throw new HttpError(404, `"${file}" has no exported backend function "${exportName}"`);
+        throw new ExportNotFoundError(
+            404,
+            `"${file}" has no exported backend function "${exportName}". Its exports: ${exportNames.join(', ')}.`,
+            exportNames,
+        );
     }
     return func;
 }

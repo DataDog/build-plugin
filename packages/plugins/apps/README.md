@@ -93,7 +93,9 @@ The dev server warns once for each distinct refusal and logs repeats at `debug`.
 
 To call one by hand, send that content type, for example `curl -X POST -H 'Content-Type: application/json' -d '{"functionName":"..."}' http://localhost:5173/__dd/debugBundle`.
 
-A request can name the function by its file, from the project root, and export instead, as `datadog-apps run` does: `{"file":"src/syncData.backend.ts","exportName":"syncData","args":[]}`. The dev server loads that file first, so it runs even if no frontend code imports it.
+A request can name the function by its file, from the project root, and export instead, as `datadog-apps run` does: `{"file":"src/syncData.backend.ts","exportName":"syncData","args":[]}`. The dev server loads that file first, so it runs even if no frontend code imports it. `exportName` can be left out when the file exports one backend function; otherwise the error response lists the file's exports under `exports`.
+
+While it listens with authentication configured, the dev server records its URL and mode in `node_modules/.datadog-apps/dev-server.json`, and removes the record when it closes, so `datadog-apps run` can send its call there.
 
 ## Cloud execution
 

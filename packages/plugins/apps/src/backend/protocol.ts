@@ -26,7 +26,8 @@ export interface ExecuteActionRequest {
 export interface ExecuteActionByFileRequest {
     /** Path to the `.backend.*` file, relative to the project root. */
     file: string;
-    exportName: string;
+    /** Optional when the file exports a single backend function. */
+    exportName?: string;
     args: unknown[];
 }
 
@@ -78,4 +79,6 @@ export type ExecuteActionResponse<TData = unknown> =
     | {
           success: false;
           error: string;
+          /** A file's exported backend functions, when a request by file named none of them. */
+          exports?: string[];
       };

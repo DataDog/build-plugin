@@ -70,6 +70,7 @@ import { createAppCspMiddleware, SELF_SERVED_APP_TYPE } from './dev-server-csp';
 import { collectModuleGraphFromServer } from './dev-server-module-graph';
 import { createOriginGapMiddleware, getProxyWarning } from './dev-server-origin-gaps';
 import { createViteHostCheck } from './dev-server-request-guard';
+import { recordDevServerState } from './dev-server-state';
 import { createDevServerMiddleware } from './dev-server';
 import { getLocalExecutionChildPath } from './local-execution-child-path';
 import type { ChildProcessExecutor } from './local-execution-process';
@@ -751,6 +752,10 @@ export const getVitePlugin = ({
                 log.warn(
                     `No authentication configured. Both the /__dd/executeAction and /__dd/executeActionViaCloud endpoints will be unavailable. ${AUTH_GUIDANCE}`,
                 );
+            }
+            // Without auth nothing executes, so `datadog-apps run` starts a server with credentials.
+            if (doAuthenticatedRequest) {
+                recordDevServerState(server, context.buildRoot, log);
             }
             // Without auth nothing executes, and dev-verify sends every execution to the cloud.
             const runsLocally = doAuthenticatedRequest && server.config.mode !== DEV_VERIFY_MODE;
