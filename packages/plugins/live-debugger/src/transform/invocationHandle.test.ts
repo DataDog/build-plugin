@@ -463,13 +463,6 @@ describe('invocation handle forwarding', () => {
                 expected: { kind: 'return', args: { a: 9 }, locals: undefined },
             },
             {
-                description:
-                    'pass the arguments again when an escaped eval may reassign a parameter',
-                code: 'function f(a) { \\u0065val("a = 9"); return a; }',
-                script: 'out.result = f(1);',
-                expected: { kind: 'return', args: { a: 9 }, locals: undefined },
-            },
-            {
                 description: 'pass the arguments again when a nested arrow writes to arguments',
                 code: 'function f(a) { const set = () => { arguments[0] = 4; }; set(); return a; }',
                 script: 'out.result = f(1);',
@@ -508,6 +501,23 @@ describe('invocation handle forwarding', () => {
 
             expect(exit).toEqual(expect.objectContaining(expected));
             expect(exit?.self).toBeUndefined();
+        });
+
+        // On Node 24, running a direct eval spelled with a Unicode escape in a `vm` context can
+        // make V8 crash later in the Jest worker, often in another test file. So this checks that
+        // the code is instrumented like the plain eval above, without running it.
+        it('should instrument an escaped eval like a plain eval', () => {
+            const escapedEval = transformCode({
+                ...BASE_OPTIONS,
+                code: 'function f(a) { \\u0065val("a = 9"); return a; }',
+            });
+            const plainEval = transformCode({
+                ...BASE_OPTIONS,
+                code: 'function f(a) { eval("a = 9"); return a; }',
+            });
+            const expectedCode = plainEval.code.replace('eval(', '\\u0065val(');
+
+            expect(escapedEval.code).toBe(expectedCode);
         });
 
         it('should pass undefined for placeholders when a local named undefined shadows it', () => {
