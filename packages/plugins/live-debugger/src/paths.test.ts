@@ -13,7 +13,7 @@ import {
     isOutsideRoot,
     resolveYarnVirtualPath,
     stripQuery,
-} from './paths';
+} from './transform/functionIdPath';
 
 // A path that doesn't exist, so resolving symlinks leaves paths in it unchanged.
 const REPOSITORY_ROOT = '/does-not-exist/repo';
