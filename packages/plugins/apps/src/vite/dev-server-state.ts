@@ -5,8 +5,8 @@
 import { outputFileSync, readFileSync, rmSync } from '@dd/core/helpers/fs';
 import type { Logger } from '@dd/core/types';
 import { randomUUID } from 'crypto';
+import type { Server } from 'net';
 import path from 'path';
-import type { ViteDevServer } from 'vite';
 
 /**
  * Where a running dev server records its address, relative to the project root, so
@@ -16,6 +16,12 @@ export const DEV_SERVER_STATE_PATH = 'node_modules/.datadog-apps/dev-server.json
 
 // Addresses `localhost` reaches: the wildcards and the loopbacks.
 const LOCALHOST_ADDRESSES = new Set(['::', '0.0.0.0', '::1', '127.0.0.1']);
+
+/** The part of a `ViteDevServer` the record needs. */
+export interface RecordedServer {
+    httpServer: Pick<Server, 'address' | 'on' | 'once'> | null;
+    config: { mode: string; server: { https?: unknown } };
+}
 
 export interface DevServerState {
     url: string;
@@ -30,7 +36,7 @@ export interface DevServerState {
  * unless another server has replaced it since. A server that crashes leaves its record behind,
  * so readers must check the server still answers.
  */
-export function recordDevServerState(server: ViteDevServer, root: string, log: Logger): void {
+export function recordDevServerState(server: RecordedServer, root: string, log: Logger): void {
     const { httpServer } = server;
     // In middleware mode another server listens, at an address Vite doesn't know.
     if (!httpServer) {

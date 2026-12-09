@@ -5,16 +5,15 @@
 import { existsSync, outputFileSync, readFileSync, rmSync } from '@dd/core/helpers/fs';
 import { getTempWorkingDir } from '@dd/tests/_jest/helpers/env';
 import { getMockLogger } from '@dd/tests/_jest/helpers/mocks';
-import { EventEmitter } from 'events';
 import http from 'http';
 import type { AddressInfo } from 'net';
 import path from 'path';
-import type { ViteDevServer } from 'vite';
 
+import type { RecordedServer } from './dev-server-state';
 import { DEV_SERVER_STATE_PATH, recordDevServerState } from './dev-server-state';
 
-function fakeServer(httpServer: http.Server | null, mode = 'development'): ViteDevServer {
-    return { httpServer, config: { mode, server: {} } } as unknown as ViteDevServer;
+function fakeServer(httpServer: http.Server | null, mode = 'development'): RecordedServer {
+    return { httpServer, config: { mode, server: {} } };
 }
 
 const listen = (httpServer: http.Server) =>
@@ -40,9 +39,12 @@ describe('recordDevServerState', () => {
         recordDevServerState(fakeServer(httpServer, 'dev-verify'), root, getMockLogger());
 
         await listen(httpServer);
-        const { port } = httpServer.address() as AddressInfo;
+        const address = httpServer.address();
+        if (!address || typeof address === 'string') {
+            throw new Error(`Expected a TCP address, got ${address}`);
+        }
         expect(JSON.parse(readFileSync(statePath))).toEqual({
-            url: `http://localhost:${port}`,
+            url: `http://localhost:${address.port}`,
             mode: 'dev-verify',
             id: expect.any(String),
         });
@@ -57,14 +59,10 @@ describe('recordDevServerState', () => {
         { address: '192.168.1.5', family: 'IPv4', url: 'http://192.168.1.5:5173' },
         { address: 'fe80::1', family: 'IPv6', url: 'http://[fe80::1]:5173' },
     ])('Should record $url for a server bound to $address', ({ address, family, url }) => {
-        const httpServer = Object.assign(new EventEmitter(), {
-            address: () => ({ address, family, port: 5173 }),
-        });
-        recordDevServerState(
-            fakeServer(httpServer as unknown as http.Server),
-            root,
-            getMockLogger(),
-        );
+        const httpServer = http.createServer();
+        const bound: AddressInfo = { address, family, port: 5173 };
+        jest.spyOn(httpServer, 'address').mockReturnValue(bound);
+        recordDevServerState(fakeServer(httpServer), root, getMockLogger());
 
         httpServer.emit('listening');
 
