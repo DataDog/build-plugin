@@ -7,7 +7,9 @@
 import { formatDuration } from '@dd/core/helpers/strings';
 import type { AuthOptionsWithDefaults, Logger } from '@dd/core/types';
 import { randomUUID } from 'crypto';
+import { realpath } from 'fs/promises';
 import type { IncomingMessage, ServerResponse } from 'http';
+import path from 'path';
 import type { build } from 'vite';
 
 import type { AppIdentity } from '../app-identity';
@@ -22,12 +24,13 @@ import { encodeQueryName } from '../backend/encodeQueryName';
 import { DEBUG_BUNDLE_PATH } from '../backend/protocol';
 import type {
     DebugBundleResponse,
+    ExecuteActionByFileRequest,
     ExecuteActionRequest,
     ExecuteActionResponse,
 } from '../backend/protocol';
 import type { BackendFunction, BackendOutputs, BuiltBackendFunction } from '../backend/types';
 import { generateDevVirtualEntryContent } from '../backend/virtual-entry';
-import { DEV_VERIFY_MODE } from '../constants';
+import { BACKEND_FILE_RE, DEV_VERIFY_MODE } from '../constants';
 import type { LongPollingOptions } from '../types';
 
 import { createBackendConnectionIdCollector } from './backend-connection-id-collector';
@@ -68,11 +71,13 @@ export const DEV_SERVER_ROUTES = [
 
 type DevServerRoute = (typeof DEV_SERVER_ROUTES)[number];
 
-type RouteHandler = (
-    req: IncomingMessage,
-    res: ServerResponse,
-    functionsByName: Map<string, BackendFunction>,
-) => void;
+// Untrusted JSON, so every field is checked before use.
+type RequestBody = Partial<ExecuteActionRequest & ExecuteActionByFileRequest>;
+
+/** Finds the function a request names, or throws an `HttpError` saying why it can't. */
+type FindFunction = (request: RequestBody) => Promise<BackendFunction>;
+
+type RouteHandler = (req: IncomingMessage, res: ServerResponse, findFunction: FindFunction) => void;
 
 function isDevServerRoute(url: string | undefined): url is DevServerRoute {
     return DEV_SERVER_ROUTES.some((route) => route === url);
@@ -179,7 +184,7 @@ export function formatRef(func: BackendFunction): string {
 /**
  * Parse JSON body from an incoming request stream.
  */
-function parseRequestBody(req: IncomingMessage): Promise<ExecuteActionRequest> {
+function parseRequestBody(req: IncomingMessage): Promise<RequestBody> {
     return new Promise((resolve, reject) => {
         let body = '';
         req.on('data', (chunk: Buffer) => {
@@ -711,20 +716,11 @@ class OversizedBundleError extends HttpError {
  */
 async function parseAndLookupFunction(
     req: IncomingMessage,
-    functionsByName: Map<string, BackendFunction>,
+    findFunction: FindFunction,
 ): Promise<{ func: BackendFunction; args: unknown[] }> {
-    const { functionName, args = [] } = await parseRequestBody(req);
-
-    if (!functionName || typeof functionName !== 'string') {
-        throw new HttpError(400, 'Missing or invalid functionName');
-    }
-
-    const func = functionsByName.get(functionName);
-    if (!func) {
-        throw new HttpError(404, `Backend function "${functionName}" not found`);
-    }
-
-    return { func, args };
+    const request = await parseRequestBody(req);
+    const func = await findFunction(request);
+    return { func, args: request.args ?? [] };
 }
 
 /**
@@ -734,10 +730,10 @@ async function parseAndLookupFunction(
  */
 async function validateAndBundle(
     req: IncomingMessage,
-    functionsByName: Map<string, BackendFunction>,
+    findFunction: FindFunction,
     bundle: BundleFn,
 ): Promise<{ func: BuiltBackendFunction; code: string; args: unknown[] }> {
-    const { func, args } = await parseAndLookupFunction(req, functionsByName);
+    const { func, args } = await parseAndLookupFunction(req, findFunction);
     const bundled = await bundle(func);
     return { ...bundled, args };
 }
@@ -760,11 +756,11 @@ function acceptsJson(req: IncomingMessage): boolean {
 async function handleDebugBundle(
     req: IncomingMessage,
     res: ServerResponse,
-    functionsByName: Map<string, BackendFunction>,
+    findFunction: FindFunction,
     bundle: BundleFn,
 ): Promise<void> {
     try {
-        const { func, code } = await validateAndBundle(req, functionsByName, bundle);
+        const { func, code } = await validateAndBundle(req, findFunction, bundle);
 
         if (acceptsJson(req)) {
             const body: DebugBundleResponse = {
@@ -791,7 +787,7 @@ async function handleDebugBundle(
 async function handleExecuteAction(
     req: IncomingMessage,
     res: ServerResponse,
-    functionsByName: Map<string, BackendFunction>,
+    findFunction: FindFunction,
     queryMeta: QueryMeta,
     auth: AuthConfig,
     doAuthenticatedRequest: DoAuthenticatedRequest,
@@ -805,7 +801,7 @@ async function handleExecuteAction(
         if (!executeLocally) {
             throw new Error('Local execution is not set up on this dev server.');
         }
-        const { func, args } = await parseAndLookupFunction(req, functionsByName);
+        const { func, args } = await parseAndLookupFunction(req, findFunction);
         const displayName = formatRef(func);
 
         log.debug(`Executing action locally: ${displayName} with args`);
@@ -849,7 +845,7 @@ async function handleExecuteAction(
 async function handleExecuteActionViaCloud(
     req: IncomingMessage,
     res: ServerResponse,
-    functionsByName: Map<string, BackendFunction>,
+    findFunction: FindFunction,
     bundle: BundleFn,
     queryMeta: QueryMeta,
     auth: AuthConfig,
@@ -859,7 +855,7 @@ async function handleExecuteActionViaCloud(
     oversizedFunctionsWarned: Set<string>,
 ): Promise<void> {
     try {
-        const { func, code, args } = await validateAndBundle(req, functionsByName, bundle);
+        const { func, code, args } = await validateAndBundle(req, findFunction, bundle);
         const displayName = formatRef(func);
 
         log.debug(`Executing action via cloud: ${displayName} with args`);
@@ -893,7 +889,7 @@ async function handleExecuteActionViaCloud(
 function routeToCloudHandler(
     req: IncomingMessage,
     res: ServerResponse,
-    functionsByName: Map<string, BackendFunction>,
+    findFunction: FindFunction,
     bundle: BundleFn,
     queryMeta: QueryMeta,
     auth: AuthConfig,
@@ -906,7 +902,7 @@ function routeToCloudHandler(
         handleExecuteActionViaCloud(
             req,
             res,
-            functionsByName,
+            findFunction,
             bundle,
             queryMeta,
             auth,
@@ -923,6 +919,55 @@ function routeToCloudHandler(
  */
 function buildFunctionMap(backendFunctions: BackendFunction[]): Map<string, BackendFunction> {
     return new Map(backendFunctions.map((f) => [encodeQueryName(f), f]));
+}
+
+const toPosixPath = (filePath: string) => filePath.replace(/\\/g, '/');
+
+/**
+ * Finds a function by its file and export name. `loadBackendFile` runs the file through the same
+ * transform a frontend import does, which registers its exports, so the file needs no importer.
+ */
+async function findFunctionByFile(
+    request: RequestBody,
+    projectRoot: string,
+    getBackendFunctions: () => BackendFunction[],
+    loadBackendFile: ((absolutePath: string) => Promise<void>) | undefined,
+): Promise<BackendFunction> {
+    const { file, exportName } = request;
+    if (!file || typeof file !== 'string' || !exportName || typeof exportName !== 'string') {
+        throw new HttpError(400, 'Missing or invalid file or exportName');
+    }
+    const absolutePath = path.resolve(projectRoot, file);
+    const relativePath = path.relative(projectRoot, absolutePath);
+    if (
+        relativePath === '..' ||
+        relativePath.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(relativePath) ||
+        !BACKEND_FILE_RE.test(absolutePath)
+    ) {
+        throw new HttpError(
+            400,
+            `"${file}" is not a .backend.ts, .tsx, .js or .jsx file inside the project.`,
+        );
+    }
+    if (!loadBackendFile) {
+        throw new HttpError(404, 'This dev server cannot run a backend function by file.');
+    }
+    let realFilePath: string;
+    try {
+        realFilePath = await realpath(absolutePath);
+    } catch {
+        throw new HttpError(404, `File "${file}" not found`);
+    }
+    await loadBackendFile(absolutePath);
+    // Vite registers a file under its real path, as it resolves symlinks.
+    const func = getBackendFunctions().find(
+        (f) => f.name === exportName && toPosixPath(f.absolutePath) === toPosixPath(realFilePath),
+    );
+    if (!func) {
+        throw new HttpError(404, `"${file}" has no exported backend function "${exportName}"`);
+    }
+    return func;
 }
 
 /**
@@ -947,6 +992,7 @@ export function createDevServerMiddleware(
     connectionEnvId: string | undefined,
     executeLocally?: LocalExecutor,
     configuredAllowedConnectionIds: string[] | (() => string[]) = [],
+    loadBackendFile?: (absolutePath: string) => Promise<void>,
 ): (req: IncomingMessage, res: ServerResponse, next: () => void) => void {
     const resolveConfiguredAllowedConnectionIds = (): string[] => {
         if (typeof configuredAllowedConnectionIds === 'function') {
@@ -977,11 +1023,11 @@ export function createDevServerMiddleware(
         );
     }
 
-    const runViaCloud: RouteHandler = (req, res, functionsByName) =>
+    const runViaCloud: RouteHandler = (req, res, findFunction) =>
         routeToCloudHandler(
             req,
             res,
-            functionsByName,
+            findFunction,
             bundle,
             queryMeta,
             auth,
@@ -992,12 +1038,12 @@ export function createDevServerMiddleware(
         );
     // One query for a burst of parallel calls, so they don't each count against production's limit.
     const shareRuntimeContext = shareInFlight<unknown>();
-    const runLocally: RouteHandler = (req, res, functionsByName) =>
+    const runLocally: RouteHandler = (req, res, findFunction) =>
         guardAuthenticated(res, doAuthenticatedRequest, (authedRequest) =>
             handleExecuteAction(
                 req,
                 res,
-                functionsByName,
+                findFunction,
                 queryMeta,
                 auth,
                 authedRequest,
@@ -1009,14 +1055,29 @@ export function createDevServerMiddleware(
             ),
         );
     const routeHandlers: Record<DevServerRoute, RouteHandler> = {
-        [DEBUG_BUNDLE_ROUTE]: (req, res, functionsByName) => {
-            handleDebugBundle(req, res, functionsByName, bundle).catch(() => {
+        [DEBUG_BUNDLE_ROUTE]: (req, res, findFunction) => {
+            handleDebugBundle(req, res, findFunction, bundle).catch(() => {
                 sendError(res, 500, 'Unexpected error');
             });
         },
         // The client always POSTs to /__dd/executeAction regardless of mode, so dev-verify is routed to the cloud server-side instead.
         [EXECUTE_ACTION_ROUTE]: isDevVerifyMode ? runViaCloud : runLocally,
         [EXECUTE_ACTION_VIA_CLOUD_ROUTE]: runViaCloud,
+    };
+
+    const findFunction: FindFunction = async (request) => {
+        if (request.file !== undefined) {
+            return findFunctionByFile(request, projectRoot, getBackendFunctions, loadBackendFile);
+        }
+        const { functionName } = request;
+        if (!functionName || typeof functionName !== 'string') {
+            throw new HttpError(400, 'Missing or invalid functionName');
+        }
+        const func = buildFunctionMap(getBackendFunctions()).get(functionName);
+        if (!func) {
+            throw new HttpError(404, `Backend function "${functionName}" not found`);
+        }
+        return func;
     };
 
     const warnedRejections = new Set<string>();
@@ -1053,8 +1114,6 @@ export function createDevServerMiddleware(
             return;
         }
 
-        const backendFunctions = getBackendFunctions();
-        const functionsByName = buildFunctionMap(backendFunctions);
-        routeHandlers[url](req, res, functionsByName);
+        routeHandlers[url](req, res, findFunction);
     };
 }

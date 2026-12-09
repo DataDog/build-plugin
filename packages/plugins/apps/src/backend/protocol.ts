@@ -18,6 +18,18 @@ export interface ExecuteActionRequest {
     args: unknown[];
 }
 
+/**
+ * Names a backend function by its file and export instead of its encoded query name, as
+ * `datadog-apps run` does. The dev server registers the file first, so it needn't be imported by
+ * the frontend.
+ */
+export interface ExecuteActionByFileRequest {
+    /** Path to the `.backend.*` file, relative to the project root. */
+    file: string;
+    exportName: string;
+    args: unknown[];
+}
+
 export const DEBUG_BUNDLE_PATH = '/__dd/debugBundle';
 
 // Message types of the frame ↔ parent postMessage protocol.

@@ -848,6 +848,9 @@ export const getVitePlugin = ({
                 connectionEnvId,
                 executeLocally,
                 getConfiguredAllowedConnectionIds,
+                async (absolutePath) => {
+                    await server.transformRequest(absolutePath);
+                },
             );
             server.middlewares.use((req, res, next) => {
                 revalidateBackendFunctionFile(req);
