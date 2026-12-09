@@ -7,7 +7,8 @@ import type { BuildReport, GlobalContext, Logger, Output, PluginOptions } from '
 import path from 'path';
 
 import { SYMBOL_TABLE_MAX_PART_BYTES, SYMBOL_TABLE_PATH_ENV } from '../constants';
-import { getRepositoryRoot, isInsideDirectory } from '../paths';
+import { getRepositoryRoot } from '../paths';
+import { isInsideDirectory } from '../transform/functionIdPath';
 import type { LiveDebuggerOptionsWithDefaults } from '../types';
 
 import { createBuildModeTracker } from './build-mode';

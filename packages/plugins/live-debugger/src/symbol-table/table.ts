@@ -3,7 +3,7 @@
 // Copyright 2019-Present Datadog, Inc.
 
 import { FUNCTION_ID_SEPARATOR } from '../constants';
-import { isOutsideRoot } from '../paths';
+import { isOutsideRoot } from '../transform/functionIdPath';
 import { parseFunctionId } from '../transform/functionId';
 
 import type {

@@ -10,11 +10,11 @@ import type MagicStringType from 'magic-string';
 import type { SourceMap } from 'magic-string';
 
 import { LIVE_DEBUGGER_THROW_FUNCTION, SKIP_INSTRUMENTATION_COMMENT } from '../constants';
-import { getFunctionIdPath } from '../paths';
 import type { DecoratorSyntax, FunctionKind } from '../types';
 
 import type { BabelPath, BabelTypesModule } from './babel-path.types';
 import { resolveCjsDefaultExport } from './cjs-interop';
+import { getFunctionIdPath } from './functionIdPath';
 import { createFunctionIdGenerator, getFunctionName, hashFunctionId } from './functionId';
 import type { ReadableFunctionIds } from './functionId';
 import { canInstrumentFunction, shouldSkipFunction } from './instrumentation';
@@ -98,7 +98,17 @@ function requireOptionalPeerDep<T>(name: RequiredPeerDep): T {
     }
 }
 
+let customRequire: ((id: string) => unknown) | undefined;
+
+export function setTransformRequire(req: (id: string) => unknown): void {
+    customRequire = req;
+    hasLoadedTransformRuntime = false;
+}
+
 function loadKnownPeerDep(name: RequiredPeerDep): unknown {
+    if (customRequire) {
+        return customRequire(name);
+    }
     switch (name) {
         case '@babel/parser':
             // eslint-disable-next-line global-require, @typescript-eslint/no-var-requires
@@ -146,7 +156,7 @@ function isMissingPeerDepError(error: unknown): error is NodeModuleError {
     return REQUIRED_PEER_DEPS.some((dep) => error.message.includes(dep));
 }
 
-const HAS_FUNCTION_SYNTAX = /\bfunction\b|=>|\bclass\b|\)\s*\{/;
+export const HAS_FUNCTION_SYNTAX = /\bfunction\b|=>|\bclass\b|\)\s*\{/;
 
 interface ReturnInfo {
     start: number;
@@ -1270,6 +1280,6 @@ function getFunctionKind(node: BabelTypes.Function, typesModule: BabelTypesModul
     return 'functionExpression';
 }
 
-function containsUnsupportedImports(code: string): boolean {
+export function containsUnsupportedImports(code: string): boolean {
     return /['"][^'"]*(?:@css-module:|\?worker\b|\?sprite\b|dynamic!)[^'"]*['"]/.test(code);
 }
