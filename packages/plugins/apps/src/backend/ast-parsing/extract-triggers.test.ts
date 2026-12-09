@@ -2,10 +2,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
-import {
-    extractTriggerConfigs,
-    rejectTriggersOutsideBackendFile,
-} from '@dd/apps-plugin/backend/ast-parsing/extract-triggers';
+import { extractTriggerConfigs } from '@dd/apps-plugin/backend/ast-parsing/extract-triggers';
 import { analyzeModuleScope } from '@dd/apps-plugin/backend/ast-parsing/module-scope';
 import { ensureProgram } from '@dd/apps-plugin/backend/ast-parsing/type-guards';
 import { parseAst } from 'rollup/parseAst';
@@ -185,6 +182,11 @@ describe('Backend Functions - extractTriggerConfigs', () => {
             expected: 'using the namespace other than to call withTriggers on it is not supported.',
         },
         {
+            description: 'the triggers module imported with import()',
+            code: `const { withTriggers } = await import('@datadog/apps-backend/triggers');\nexport const syncData = withTriggers(async () => {}, ${HOURLY});`,
+            expected: 'importing it with import() is not supported.',
+        },
+        {
             description: 'a call without a config',
             code: `${IMPORT}\nexport const syncData = withTriggers(async () => {});`,
             expected: 'pass exactly a function and one config literal.',
@@ -193,25 +195,5 @@ describe('Backend Functions - extractTriggerConfigs', () => {
 
     test.each(errors)('Should reject $description', ({ code, expected }) => {
         expect(() => extract(code)).toThrow(expected);
-    });
-});
-
-describe('Backend Functions - rejectTriggersOutsideBackendFile', () => {
-    const check = (code: string, filePath: string) => () =>
-        rejectTriggersOutsideBackendFile(ensureProgram(parseAst(code), filePath), filePath);
-
-    test.each([
-        IMPORT,
-        `export { withTriggers } from '@datadog/apps-backend/triggers';`,
-        `export * from '@datadog/apps-backend/triggers';`,
-    ])('Should reject %s outside a .backend file', (code) => {
-        expect(check(code, '/project/src/jobs.ts')).toThrow(
-            'call it in the .backend file that exports the function.',
-        );
-    });
-
-    test('Should allow the triggers module in a .backend file and other imports anywhere', () => {
-        expect(check(IMPORT, FILE_PATH)).not.toThrow();
-        expect(check(`import { x } from './local';`, '/project/src/jobs.ts')).not.toThrow();
     });
 });

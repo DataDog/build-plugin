@@ -7,11 +7,10 @@ import type { Logger } from '@dd/core/types';
 import { mkdtemp } from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
-import type { build } from 'vite';
+import type { Plugin, build } from 'vite';
 
-import { rejectTriggersOutsideBackendFile } from '../backend/ast-parsing/extract-triggers';
+import { TRIGGERS_MODULE, WITH_TRIGGERS } from '../backend/ast-parsing/extract-triggers';
 import type { RunBackendStaticChecks } from '../backend/ast-parsing/run-backend-static-checks';
-import { ensureProgram } from '../backend/ast-parsing/type-guards';
 import { mergeAllowedConnectionIds } from '../backend/connection-ids';
 import { encodeQueryName } from '../backend/encodeQueryName';
 import type {
@@ -22,6 +21,7 @@ import type {
 import { generateVirtualEntryContent } from '../backend/virtual-entry';
 
 import { createBackendConnectionIdCollector } from './backend-connection-id-collector';
+import { normalizeViteModuleId } from './backend-module-graph-collector';
 import { createBackendStaticChecksPlugin } from './backend-static-checks-plugin';
 import { getBaseBackendBuildConfig } from './build-config';
 import { loadConnectionLabelsHelper } from './connection-labels-helper';
@@ -30,6 +30,30 @@ const VIRTUAL_PREFIX = '\0dd-backend:';
 export const BACKEND_OUT_DIR_PREFIX = 'dd-apps-backend-';
 // A triggered function's script is copied inline into its workflow step, which caps it.
 const MAX_TRIGGERED_SCRIPT_BYTES = 1024 * 1024;
+
+/**
+ * Configs are only read from the function's own `.backend.*` file, so its build fails when any
+ * other module it bundles, `node_modules` and other `.backend.*` files included, imports the
+ * triggers module.
+ */
+function triggersImportGuard(entryPath: string): Plugin {
+    return {
+        name: 'dd-backend-triggers-guard',
+        enforce: 'pre',
+        resolveId(source, importer) {
+            if (
+                source === TRIGGERS_MODULE &&
+                importer &&
+                normalizeViteModuleId(importer) !== entryPath
+            ) {
+                this.error(
+                    `${WITH_TRIGGERS}() in ${normalizeViteModuleId(importer)}: call it in the .backend file that exports the function. The build only reads configs there, so this schedule would be dropped.`,
+                );
+            }
+            return null;
+        },
+    };
+}
 
 /**
  * Build all backend functions using a separate vite.build() call.
@@ -56,7 +80,6 @@ export async function buildBackendFunctions(
     const hasConfiguredCredentials = configuredAllowedConnectionIds.length > 0;
     const runChecksForBuild: RunBackendStaticChecks = (ast, filePath, scopeAnalysis) => {
         runStaticChecks(ast, filePath, scopeAnalysis, hasConfiguredCredentials);
-        rejectTriggersOutsideBackendFile(ensureProgram(ast, filePath), filePath);
     };
 
     log.debug(`Building ${functions.length} backend function(s) via vite.build()`);
@@ -86,7 +109,11 @@ export async function buildBackendFunctions(
             const baseConfig = getBaseBackendBuildConfig(
                 buildRoot,
                 { [virtualId]: virtualContent },
-                [connectionIdCollector.plugin, staticChecksPlugin],
+                [
+                    connectionIdCollector.plugin,
+                    staticChecksPlugin,
+                    triggersImportGuard(func.absolutePath),
+                ],
             );
 
             // eslint-disable-next-line no-await-in-loop

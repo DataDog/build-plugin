@@ -178,6 +178,41 @@ describe('Apps Plugin - backend function triggers from a real Vite build', () =>
         );
     });
 
+    test('Should fail the build when withTriggers is called in another .backend file it re-exports', async () => {
+        await expect(
+            buildApp(`export { syncData, plain } from './jobs.backend';`, {
+                'app/jobs.backend.ts': `
+                    import { withTriggers } from '@datadog/apps-backend/triggers';
+                    export const syncData = withTriggers(async () => {}, {
+                        triggers: [{ scheduleTrigger: { rruleExpression: 'FREQ=HOURLY' } }],
+                    });
+                    export const plain = () => {};`,
+            }),
+        ).rejects.toThrow(
+            /withTriggers\(\) in \S+jobs\.backend\.ts: call it in the \.backend file that exports the function/,
+        );
+    });
+
+    test('Should fail the build when withTriggers is called in a package the .backend file re-exports', async () => {
+        await expect(
+            buildApp(`export { syncData, plain } from 'jobs-pkg';`, {
+                'node_modules/jobs-pkg/package.json': JSON.stringify({
+                    name: 'jobs-pkg',
+                    type: 'module',
+                    main: './index.js',
+                }),
+                'node_modules/jobs-pkg/index.js': `
+                    import { withTriggers } from '@datadog/apps-backend/triggers';
+                    export const syncData = withTriggers(async () => {}, {
+                        triggers: [{ scheduleTrigger: { rruleExpression: 'FREQ=HOURLY' } }],
+                    });
+                    export const plain = () => {};`,
+            }),
+        ).rejects.toThrow(
+            /withTriggers\(\) in \S+jobs-pkg\/index\.js: call it in the \.backend file that exports the function/,
+        );
+    });
+
     test('Should fail the build for a withTriggers call in a .backend file with no exports', async () => {
         await expect(
             buildApp(`

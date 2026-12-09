@@ -2,9 +2,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
-import type { CallExpression, Node, Program } from 'estree';
+import type { CallExpression, ImportExpression, Literal, Node, Program } from 'estree';
 
-import { BACKEND_FILE_RE } from '../../constants';
 import { literalProperties } from '../../parameters/extract-parameters';
 import type { JsonValue, ScheduleTrigger, TriggerConfig } from '../types';
 
@@ -12,7 +11,7 @@ import { getModuleVariable, type ModuleScopeAnalysis } from './module-scope';
 import { parentsOf } from './walk-ast';
 
 export const TRIGGERS_MODULE = '@datadog/apps-backend/triggers';
-const WITH_TRIGGERS = 'withTriggers';
+export const WITH_TRIGGERS = 'withTriggers';
 const CONFIG_KEYS = new Set(['triggers', 'args']);
 const SCHEDULE_KEYS = new Set(['rruleExpression', 'overlapBehavior']);
 
@@ -163,12 +162,21 @@ export function extractTriggerConfigs(
             }
         }
     }
+    const parents = parentsOf(program);
+    for (const node of parents.keys()) {
+        if (
+            node.type === 'ImportExpression' &&
+            (node as ImportExpression).source.type === 'Literal' &&
+            ((node as ImportExpression).source as Literal).value === TRIGGERS_MODULE
+        ) {
+            throw unsupported('importing it with import()');
+        }
+    }
     const configs = new Map<string, TriggerConfig>();
     if (functionNames.size === 0 && namespaceNames.size === 0) {
         return configs;
     }
 
-    const parents = parentsOf(program);
     const calls: CallExpression[] = [];
     const callOf = (callee: Node): CallExpression => {
         const call = parents.get(callee);
@@ -224,26 +232,4 @@ export function extractTriggerConfigs(
         configs.set(exportName, triggerConfig);
     }
     return configs;
-}
-
-/**
- * Configs are only read from the `.backend.*` file that exports the function, so a backend build
- * fails when any other module it bundles imports or re-exports the triggers module.
- */
-export function rejectTriggersOutsideBackendFile(program: Program, filePath: string): void {
-    if (BACKEND_FILE_RE.test(filePath)) {
-        return;
-    }
-    const usesTriggers = program.body.some(
-        (node) =>
-            (node.type === 'ImportDeclaration' ||
-                node.type === 'ExportNamedDeclaration' ||
-                node.type === 'ExportAllDeclaration') &&
-            node.source?.value === TRIGGERS_MODULE,
-    );
-    if (usesTriggers) {
-        throw new Error(
-            `${WITH_TRIGGERS}() in ${filePath}: call it in the .backend file that exports the function. The build only reads configs there, so this schedule would be dropped.`,
-        );
-    }
 }
