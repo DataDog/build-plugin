@@ -10,17 +10,21 @@ import type { IncomingMessage } from 'http';
 import path from 'path';
 import type { build } from 'vite';
 
-import { readAppIdentity } from '../app-identity';
+import { readAppIdentity, readConnectionEnvId } from '../app-identity';
 import {
     AUTH_GUIDANCE,
     getAuthenticatedRequest,
     MissingAuthenticationError,
     type DoAuthenticatedRequest,
 } from '../auth';
+import { resolveAppConfigCredentialIds } from '../backend/app-config-resolver';
 import { extractExportedFunctions } from '../backend/ast-parsing/extract-backend-functions';
-import { extractConnectionIdsFromModuleGraph } from '../backend/ast-parsing/extract-connection-ids-from-module-graph';
+import { extractConnectionsFromModuleGraph } from '../backend/ast-parsing/extract-connection-ids-from-module-graph';
 import { analyzeModuleScope } from '../backend/ast-parsing/module-scope';
-import { createBackendStaticChecks } from '../backend/ast-parsing/run-backend-static-checks';
+import {
+    createBackendStaticChecks,
+    type RunBackendStaticChecks,
+} from '../backend/ast-parsing/run-backend-static-checks';
 import { ensureProgram } from '../backend/ast-parsing/type-guards';
 import {
     findInstalledBackendFunctionPackages,
@@ -32,10 +36,11 @@ import {
     type BackendFunctionPackage,
     type InstalledBackendFunctionPackage,
 } from '../backend/backend-sources';
+import { mergeAllowedConnectionIds } from '../backend/connection-ids';
 import { encodeQueryName } from '../backend/encodeQueryName';
 import { generateProxyModule } from '../backend/proxy-codegen';
 import { BACKEND_RUNTIME_PACKAGES } from '../backend/shared';
-import type { BackendFunction } from '../backend/types';
+import type { BackendFunction, BuiltBackendFunction } from '../backend/types';
 import {
     BACKEND_FILE_RE,
     BACKEND_FILE_WITH_QUERY_RE,
@@ -53,6 +58,7 @@ import type { AppsOptionsWithDefaults } from '../types';
 import { normalizeViteModuleId } from './backend-module-graph-collector';
 import { buildBackendFunctions } from './build-backend-functions';
 import { buildAppPackage } from './build-package';
+import { loadConnectionLabelsHelper } from './connection-labels-helper';
 import {
     CSP_VIOLATION_LOGGER_ID,
     CSP_VIOLATION_LOGGER_ID_RE,
@@ -244,6 +250,16 @@ export const getVitePlugin = ({
     options,
 }: VitePluginOptions): PluginOptions['vite'] => {
     const log = context.getLogger(PLUGIN_NAME);
+    const getConfiguredAllowedConnectionIds = (): string[] => {
+        return resolveAppConfigCredentialIds(context.buildRoot, log);
+    };
+    let buildConfiguredCredentialIds: string[] | undefined;
+    const getBuildConfiguredCredentialIds = (): string[] => {
+        if (buildConfiguredCredentialIds === undefined) {
+            buildConfiguredCredentialIds = getConfiguredAllowedConnectionIds();
+        }
+        return buildConfiguredCredentialIds;
+    };
     const runStaticChecks = createBackendStaticChecks(log);
     const { auth } = context;
 
@@ -541,7 +557,11 @@ export const getVitePlugin = ({
                 const program = ensureProgram(ast, normalizedId);
                 const scopeAnalysis = analyzeModuleScope(program);
                 // Runs even for a file with zero exports, to catch a restricted global as soon as it's written.
-                runStaticChecks(ast, normalizedId, scopeAnalysis);
+                const configuredCredentialIds = devServerActive
+                    ? getConfiguredAllowedConnectionIds()
+                    : getBuildConfiguredCredentialIds();
+                const hasConfiguredCredentials = configuredCredentialIds.length > 0;
+                runStaticChecks(ast, normalizedId, scopeAnalysis, hasConfiguredCredentials);
                 const exportNames = extractExportedFunctions(ast, normalizedId);
                 if (exportNames.length === 0) {
                     // Only a genuinely no-query id can be trusted as a real re-transform of this
@@ -581,6 +601,7 @@ export const getVitePlugin = ({
         async buildStart() {
             // A watch-mode rebuild must not inherit tags derived from the previous build's code.
             buildTagSources = createBuildTagSources();
+            buildConfiguredCredentialIds = getConfiguredAllowedConnectionIds();
             parametersModuleId = undefined;
             if (options.parameters === undefined) {
                 // Resolved from the root, as app source would. An app without
@@ -643,6 +664,7 @@ export const getVitePlugin = ({
         async closeBundle() {
             // Taken before any await, so the next watch-mode build can't change what this one packages.
             const tags = resolveTags(buildTagSources);
+            const configuredAllowedConnectionIds = getBuildConfiguredCredentialIds();
             // An explicit option overrides discovery. Otherwise the code is the
             // only definition, so finding nothing clears an earlier declaration.
             const parameters = options.parameters ?? parameterCollector.resolve();
@@ -652,7 +674,8 @@ export const getVitePlugin = ({
             }
             let backendOutDir: string | undefined;
             let backendOutputs = new Map<string, string>();
-            let backendFunctions = getBackendFunctions();
+            let builtBackendFunctions: BuiltBackendFunction[] = [];
+            const backendFunctions = getBackendFunctions();
             logPackageBackendFunctions(backendFunctions, context.buildRoot, log);
             if (backendFunctions.length > 0) {
                 const result = await buildBackendFunctions(
@@ -661,15 +684,16 @@ export const getVitePlugin = ({
                     context.buildRoot,
                     log,
                     runStaticChecks,
+                    configuredAllowedConnectionIds,
                 );
                 backendOutDir = result.outDir;
                 backendOutputs = result.outputs;
-                backendFunctions = result.functions;
+                builtBackendFunctions = result.functions;
             }
             try {
                 await buildAppPackage({
                     backendOutputs,
-                    backendFunctions,
+                    backendFunctions: builtBackendFunctions,
                     context,
                     options,
                     tags,
@@ -773,23 +797,44 @@ export const getVitePlugin = ({
             // Safe to call before a call's process loads anything: collectModuleGraphFromServer
             // primes each node itself via `transformRequest`, since `moduleParsed` (production's
             // mechanism) is Rollup-build-only and never fires on a real dev server.
-            const getAllowedConnectionIds = async (entryId: string) => {
+            const getConnections = async (entryId: string) => {
+                const configuredAllowedConnectionIds = getConfiguredAllowedConnectionIds();
+                const hasConfiguredCredentials = configuredAllowedConnectionIds.length > 0;
+                const runChecksForRequest: RunBackendStaticChecks = (
+                    ast,
+                    filePath,
+                    scopeAnalysis,
+                ) => {
+                    runStaticChecks(ast, filePath, scopeAnalysis, hasConfiguredCredentials);
+                };
                 const parseAst = await loadViteParseAst();
                 const moduleGraph = await collectModuleGraphFromServer(
                     server,
                     entryId,
                     context.buildRoot,
-                    runStaticChecks,
+                    runChecksForRequest,
                     parseAst,
                 );
-                return extractConnectionIdsFromModuleGraph(entryId, moduleGraph, context.buildRoot);
+                const { labelRule } = await loadConnectionLabelsHelper(context.buildRoot);
+                const { connectionIds, connectionLabels } = extractConnectionsFromModuleGraph(
+                    entryId,
+                    moduleGraph,
+                    context.buildRoot,
+                    labelRule,
+                );
+                const allowedConnectionIds = mergeAllowedConnectionIds(
+                    configuredAllowedConnectionIds,
+                    connectionIds,
+                );
+                return { connectionIds: allowedConnectionIds, connectionLabels };
             };
             const isHostAllowed = createViteHostCheck(server.config);
             const appIdentity = readAppIdentity(context.buildRoot, log);
+            const connectionEnvId = readConnectionEnvId();
             const middleware = createDevServerMiddleware(
                 bundler.build,
                 getBackendFunctions,
-                getAllowedConnectionIds,
+                getConnections,
                 auth,
                 doAuthenticatedRequest,
                 options.longPolling,
@@ -800,7 +845,9 @@ export const getVitePlugin = ({
                 isHostAllowed,
                 bundler.defaultServerConditions,
                 appIdentity,
+                connectionEnvId,
                 executeLocally,
+                getConfiguredAllowedConnectionIds,
             );
             server.middlewares.use((req, res, next) => {
                 revalidateBackendFunctionFile(req);

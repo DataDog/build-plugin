@@ -36,6 +36,42 @@ describe('scanChunk', () => {
             },
         },
         {
+            description: 'close functions built with Exception Replay on their catch hook',
+            code: `let p=$dd_probes('a.js;outer');try{const b=()=>{let q=$dd_probes('a.js;inner');try{}catch(e){throw globalThis.$dd_catch&&$dd_catch('a.js;inner',e,this,{a},q),e}};}catch(e){throw globalThis.$dd_catch&&$dd_catch('a.js;outer',e,this,void 0,p),e}`,
+            expected: {
+                functionIds: ['a.js;outer', 'a.js;inner'],
+                parentIndexes: [undefined, 0],
+                paired: true,
+            },
+        },
+        {
+            description: 'ignore catch hook markers in strings',
+            code: `let p=$dd_probes('a.js;one');try{return "$dd_catch(";}catch(e){$dd_throw(p,e)}`,
+            expected: {
+                functionIds: ['a.js;one'],
+                parentIndexes: [undefined],
+                paired: true,
+            },
+        },
+        {
+            description: 'match catch hooks that write the function ID differently',
+            code: String.raw`let p=$dd_probes('a.js;it\'s\u0042');try{}catch(e){$dd_catch("a.js;it's\x42",e,this,void 0,p)}`,
+            expected: {
+                functionIds: ["a.js;it'sB"],
+                parentIndexes: [undefined],
+                paired: true,
+            },
+        },
+        {
+            description: 'only close a function on its own catch hook',
+            code: `let p=$dd_probes('a.js;one');try{}catch(e){$dd_catch('a.js;other',e,this,void 0,p);$dd_catch('a.js;one',e,this,void 0,p)}`,
+            expected: {
+                functionIds: ['a.js;one'],
+                parentIndexes: [undefined],
+                paired: true,
+            },
+        },
+        {
             description: 'accept whitespace around the argument',
             code: `$dd_probes ( 'a.js;spaced' ) ;$dd_throw (p);`,
             expected: {
@@ -88,7 +124,7 @@ describe('scanChunk', () => {
         const [scanned] = scanChunk(code).functions;
 
         expect(scanned.probeOffset).toBe(code.indexOf('$dd_probes'));
-        expect(scanned.throwOffset).toBe(code.indexOf('$dd_throw'));
+        expect(scanned.endOffset).toBe(code.indexOf('$dd_throw'));
     });
 });
 

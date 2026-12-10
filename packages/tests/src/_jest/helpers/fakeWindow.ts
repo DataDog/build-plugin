@@ -14,6 +14,8 @@ export const ARGS = ['world', 42];
 export const BUNDLE = {
     code: 'export async function main($) {}',
     allowedConnectionIds: ['conn-1'],
+    connectionLabels: ['jira', 'slack'],
+    connectionLabelFallbacks: [{ label: 'slack', fallbackConnectionId: 'conn-1' }],
 };
 export const DATADOG_PARENT = 'https://app.datadoghq.com';
 

@@ -2,22 +2,47 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
+import { hashFunctionId } from '../transform/functionId';
+
 import { serializeSymbolTable } from './serialize';
 import { buildSymbolTable } from './table';
 import type { ChunkFunction, ChunkFunctions } from './types';
 
 const DEBUG_ID_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const DEBUG_ID_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+// A function ID that no module kept a readable ID for.
+const UNNAMED_FUNCTION_ID = 'unnamed00000';
+
+// The readable ID of each function ID that the tests' modules kept.
+const READABLE_IDS = new Map<string, string>();
 
 const getFunction = (
-    functionId: string,
+    readableId: string | undefined,
     lines: [number, number] | undefined,
     parentIndex?: number,
-): ChunkFunction => ({
-    functionId,
-    parentIndex,
-    start: lines ? { line: lines[0], column: 0 } : undefined,
-    end: lines ? { line: lines[1], column: 0 } : undefined,
+): ChunkFunction => {
+    let functionId = UNNAMED_FUNCTION_ID;
+    if (readableId !== undefined) {
+        functionId = hashFunctionId(readableId);
+        READABLE_IDS.set(functionId, readableId);
+    }
+
+    return {
+        functionId,
+        parentIndex,
+        start: lines ? { line: lines[0], column: 0 } : undefined,
+        end: lines ? { line: lines[1], column: 0 } : undefined,
+    };
+};
+
+const toReadableId = (functionId: string) => READABLE_IDS.get(functionId) ?? functionId;
+
+// A function that a version of the plugin from before the hashes instrumented.
+const getLegacyFunction = (readableId: string, lines: [number, number]): ChunkFunction => ({
+    functionId: readableId,
+    parentIndex: undefined,
+    start: { line: lines[0], column: 0 },
+    end: { line: lines[1], column: 0 },
 });
 
 const getChunk = (
@@ -60,20 +85,61 @@ describe('buildSymbolTable', () => {
             expected: {
                 functionIds: ['app/src/a.js;inside'],
                 outsideModulePaths: ['../shared/a.js', '/elsewhere/a.js'],
-                invalidFunctionIds: ['no-separator'],
+                invalidReadableIds: ['no-separator'],
             },
+        },
+        {
+            // For instance because a bundler cache dropped the module's readable IDs.
+            description: 'leave out functions without a readable ID',
+            chunks: [
+                getChunk(DEBUG_ID_A, [
+                    getFunction(undefined, [1, 9]),
+                    getFunction('app/src/a.js;inner', [2, 4], 0),
+                ]),
+                getChunk(DEBUG_ID_B, [getFunction(undefined, [1, 9])]),
+            ],
+            expected: {
+                functionIds: ['app/src/a.js;inner'],
+                unnamedFunctionIds: [UNNAMED_FUNCTION_ID],
+            },
+        },
+        {
+            // A cache can return modules that a version of the plugin from before the hashes built.
+            description: 'name functions whose ID is still a readable ID',
+            chunks: [
+                getChunk(DEBUG_ID_A, [
+                    getLegacyFunction('app/src/a.js;legacy', [1, 3]),
+                    getFunction('app/src/a.js;hashed', [5, 7]),
+                ]),
+            ],
+            expected: { functionIds: ['app/src/a.js;legacy', 'app/src/a.js;hashed'] },
         },
     ];
 
     test.each(cases)('Should $description.', ({ chunks, expected }) => {
-        const result = buildSymbolTable(chunks);
-        const functionIds = result.table.entries.map((entry) => entry.functionId);
+        const result = buildSymbolTable(chunks, READABLE_IDS);
+        const functionIds = result.table.entries.map((entry) => toReadableId(entry.functionId));
         const outsideModulePaths = [...result.outsideModulePaths];
-        const invalidFunctionIds = [...result.invalidFunctionIds];
+        const unnamedFunctionIds = [...result.unnamedFunctionIds];
+        const invalidReadableIds = [...result.invalidReadableIds];
 
         expect(functionIds).toEqual(expected.functionIds);
         expect(outsideModulePaths).toEqual(expected.outsideModulePaths ?? []);
-        expect(invalidFunctionIds).toEqual(expected.invalidFunctionIds ?? []);
+        expect(unnamedFunctionIds).toEqual(expected.unnamedFunctionIds ?? []);
+        expect(invalidReadableIds).toEqual(expected.invalidReadableIds ?? []);
+    });
+
+    test('Should give each entry the hashed function ID and the readable name.', () => {
+        const chunks = [getChunk(DEBUG_ID_A, [getFunction('app/src/a.js;Cart.total', [1, 3])])];
+        const { table } = buildSymbolTable(chunks, READABLE_IDS);
+
+        expect(table.entries).toEqual([
+            expect.objectContaining({
+                functionId: hashFunctionId('app/src/a.js;Cart.total'),
+                name: 'Cart.total',
+                sourceFile: 'app/src/a.js',
+            }),
+        ]);
     });
 
     test('Should drop copies without a line range when another copy has one.', () => {
@@ -87,9 +153,9 @@ describe('buildSymbolTable', () => {
                 getFunction('app/src/a.js;unmapped', undefined),
             ]),
         ];
-        const { table } = buildSymbolTable(chunks);
+        const { table } = buildSymbolTable(chunks, READABLE_IDS);
         const entries = table.entries.map(({ functionId, start, parentKey }) => ({
-            functionId,
+            functionId: toReadableId(functionId),
             located: Boolean(start),
             hasParent: Boolean(parentKey),
         }));
@@ -110,7 +176,7 @@ describe('buildSymbolTable', () => {
             ]),
             getChunk(DEBUG_ID_A, []),
         ];
-        const { table } = buildSymbolTable(chunks);
+        const { table } = buildSymbolTable(chunks, READABLE_IDS);
         const fileChunkDebugIds = Object.fromEntries(table.fileChunkDebugIds ?? []);
 
         expect(table.chunkDebugIds).toEqual([DEBUG_ID_A, DEBUG_ID_B]);
@@ -125,7 +191,7 @@ describe('buildSymbolTable', () => {
             getChunk(DEBUG_ID_A, [getFunction('app/src/a.js;add', [1, 3])]),
             getChunk(undefined, [getFunction('app/src/b.js;sub', [1, 3])]),
         ];
-        const { table } = buildSymbolTable(chunks);
+        const { table } = buildSymbolTable(chunks, READABLE_IDS);
 
         expect(table.chunkDebugIds).toBeUndefined();
         expect(table.fileChunkDebugIds).toBeUndefined();
@@ -140,7 +206,7 @@ describe('buildSymbolTable', () => {
                 getFunction('app/src/a.js;inner', [2, 4], 1),
             ]),
         ];
-        const { table } = buildSymbolTable(chunks);
+        const { table } = buildSymbolTable(chunks, READABLE_IDS);
         const [outer, inlined, inner] = table.entries;
 
         expect(outer.parentKey).toBeUndefined();
@@ -159,7 +225,7 @@ describe('serializeSymbolTable', () => {
                 getFunction('app/src/a.js;unmapped', undefined),
             ]),
         ];
-        const { table } = buildSymbolTable(chunks);
+        const { table } = buildSymbolTable(chunks, READABLE_IDS);
 
         expect(serializeSymbolTable(table, '1.0.0')).toEqual({
             language: 'browser',
@@ -176,7 +242,9 @@ describe('serializeSymbolTable', () => {
                             scope_type: 'FUNCTION',
                             name: 'unmapped',
                             source_file: 'app/src/a.js',
-                            language_specifics: { function_id: 'app/src/a.js;unmapped' },
+                            language_specifics: {
+                                function_id: hashFunctionId('app/src/a.js;unmapped'),
+                            },
                         },
                     ],
                 },
@@ -192,7 +260,9 @@ describe('serializeSymbolTable', () => {
                             source_file: 'app/src/b.js',
                             start_line: 1,
                             end_line: 8,
-                            language_specifics: { function_id: 'app/src/b.js;outer' },
+                            language_specifics: {
+                                function_id: hashFunctionId('app/src/b.js;outer'),
+                            },
                             scopes: [
                                 {
                                     scope_type: 'FUNCTION',
@@ -201,7 +271,9 @@ describe('serializeSymbolTable', () => {
                                     start_line: 3,
                                     end_line: 5,
                                     language_specifics: {
-                                        function_id: 'app/src/b.js;outer/<anonymous>#1',
+                                        function_id: hashFunctionId(
+                                            'app/src/b.js;outer/<anonymous>#1',
+                                        ),
                                     },
                                 },
                             ],
@@ -212,7 +284,9 @@ describe('serializeSymbolTable', () => {
                             source_file: 'app/src/b.js',
                             start_line: 10,
                             end_line: 12,
-                            language_specifics: { function_id: 'app/src/b.js;Cart.size:get' },
+                            language_specifics: {
+                                function_id: hashFunctionId('app/src/b.js;Cart.size:get'),
+                            },
                         },
                     ],
                 },
@@ -222,7 +296,7 @@ describe('serializeSymbolTable', () => {
 
     test('Should leave out the version and chunk debug IDs when unknown.', () => {
         const chunks = [getChunk(undefined, [getFunction('app/src/a.js;add', [1, 3])])];
-        const { table } = buildSymbolTable(chunks);
+        const { table } = buildSymbolTable(chunks, READABLE_IDS);
         const payload = serializeSymbolTable(table, undefined);
 
         expect(payload).not.toHaveProperty('version');

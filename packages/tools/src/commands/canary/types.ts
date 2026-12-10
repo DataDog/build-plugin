@@ -2,6 +2,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
+import type { RuntimeBenchmarkResult, RuntimePage, RuntimeSettings } from './runtime';
+
 export const INSTRUMENTED_VARIANTS = ['all-functions', 'named-only'] as const;
 export const CANARY_VARIANTS = ['control', ...INSTRUMENTED_VARIANTS] as const;
 export type CanaryVariant = (typeof CANARY_VARIANTS)[number];
@@ -63,6 +65,25 @@ export type CanaryPhase = {
     getValidationCommand?: (root: string, variant: CanaryVariant) => CommandSpec;
     assertBuildOutput: (result: CommandResult, variant: CanaryVariant) => void;
     assertArtifacts?: (filePaths: string[], variant: CanaryVariant) => Promise<void>;
+    // Phases with a runtime spec can also load their builds in Chrome (--runtime).
+    runtime?: RuntimeSpec;
+};
+
+// What the runtime step serves and loads for a phase.
+export type RuntimeSpec = {
+    // Directory served as the site root for a variant.
+    getServeRoot: (root: string, variant: CanaryVariant) => string;
+    // URL paths of files whose names change with their content. They're served with
+    // a year-long max-age; everything else is revalidated on every load.
+    immutablePaths: RegExp;
+    pages: RuntimePage[];
+    // Added to Chrome's own, for example --host-resolver-rules.
+    chromeFlags: string[];
+};
+
+export type RuntimeOptions = {
+    settings: RuntimeSettings;
+    chromePath: string;
 };
 
 export type Cleanup = {
@@ -128,8 +149,11 @@ export type CanaryFailure = {
 //   Live Debugger is the suspect;
 // - target: the target, its setup, or its control build failed, so Live
 //   Debugger wasn't evaluated;
+// - registry: Datadog's npm mirror still holds back package versions published
+//   in the last few days, so Live Debugger wasn't evaluated. It clears by itself;
+//   CI doesn't alert on it;
 // - interrupted: the run was stopped before it finished.
-export type FailureKind = 'plugin' | 'target' | 'interrupted';
+export type FailureKind = 'plugin' | 'target' | 'registry' | 'interrupted';
 
 // Where an alert about a failed run is written, and the CI links it includes.
 export type AlertOptions = {
@@ -140,8 +164,17 @@ export type AlertOptions = {
     };
 };
 
+export type RuntimePhaseReport = RuntimeBenchmarkResult<CanaryVariant> & {
+    phase: string;
+};
+
+export type RuntimeReport = {
+    settings: RuntimeSettings;
+    phases: RuntimePhaseReport[];
+};
+
 export type CanaryReport = {
-    schemaVersion: 3;
+    schemaVersion: 5;
     status: 'passed' | 'failed';
     failureKind: FailureKind | null;
     target: string;
@@ -168,5 +201,7 @@ export type CanaryReport = {
         };
     };
     phases: PhaseReport[];
+    // Only set with --runtime.
+    runtime: RuntimeReport | null;
     failures: CanaryFailure[];
 };

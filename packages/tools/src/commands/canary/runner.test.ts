@@ -7,8 +7,10 @@ import os from 'os';
 import path from 'path';
 import { gzipSync } from 'zlib';
 
+import type { GetPublishedAt } from './registry-hold';
 import {
     CanaryInterruptedError,
+    CanaryRegistryHoldError,
     createMetricComparison,
     getVariantOrder,
     measureArtifacts,
@@ -19,6 +21,8 @@ import {
 import type { CanaryPhase, CanaryTarget, CommandResult, CommandSpec, RunCommand } from './types';
 
 const TEST_ROOT = path.resolve(os.tmpdir(), `build-plugins-canary-runner-${process.pid}`);
+
+const unknownPublishTimes: GetPublishedAt = async () => undefined;
 
 const successfulResult = (durationMs: number, output = ''): CommandResult => {
     return {
@@ -199,9 +203,11 @@ describe('canary runner', () => {
         const target = createSyntheticTarget(TEST_ROOT, cleanupOrder);
         const reportPath = path.resolve(TEST_ROOT, 'report.json');
         const report = await runCanary({
+            abortSignal: undefined,
             alert: undefined,
             buildPluginsRoot: process.cwd(),
             cleanup: true,
+            getPublishedAt: unknownPublishTimes,
             install: false,
             networkRetryDelaysMs: [],
             phaseSelection: 'all',
@@ -209,6 +215,7 @@ describe('canary runner', () => {
             root: TEST_ROOT,
             runCommand,
             runId: 'synthetic-run',
+            runtime: undefined,
             target,
         });
 
@@ -232,9 +239,54 @@ describe('canary runner', () => {
         expect(commands).toHaveLength(6);
         expect(cleanupOrder).toEqual(['second', 'first']);
         const serialized = await readFile(reportPath);
-        expect(serialized).toContain('"schemaVersion": 3');
+        expect(serialized).toContain('"schemaVersion": 5');
         expect(serialized).toContain('"buildTool": "webpack"');
         expect(serialized).toContain('"dirty": true');
+        expect(report.runtime).toBeNull();
+    });
+
+    test('should refuse --runtime before building when no selected phase has a runtime spec', async () => {
+        const commands: string[] = [];
+        const runCommand: RunCommand = async (spec) => {
+            commands.push(spec.label);
+            return successfulResult(1);
+        };
+        const reportPath = path.resolve(TEST_ROOT, 'runtime-report.json');
+        const settings = {
+            repetitions: 3,
+            cpuThrottlingRates: [1],
+            network: null,
+            lcpSettleMs: 1_000,
+            maxWaitMs: 5_000,
+            bootstrapResamples: 10,
+        };
+        const promise = runCanary({
+            abortSignal: undefined,
+            alert: undefined,
+            buildPluginsRoot: process.cwd(),
+            cleanup: true,
+            getPublishedAt: unknownPublishTimes,
+            install: false,
+            networkRetryDelaysMs: [],
+            phaseSelection: 'all',
+            reportPath,
+            root: TEST_ROOT,
+            runCommand,
+            runId: 'runtime-run',
+            runtime: { chromePath: '/no/chrome', settings },
+            target: createSyntheticTarget(TEST_ROOT, []),
+        });
+
+        await expect(promise).rejects.toThrow('has no runtime spec');
+        expect(commands).toEqual([]);
+        const serialized = await readFile(reportPath);
+        const report: unknown = JSON.parse(serialized);
+        expect(report).toMatchObject({
+            status: 'failed',
+            failureKind: 'target',
+            runtime: { settings, phases: [] },
+            failures: [{ stage: 'runtime' }],
+        });
     });
 
     test('should skip the validation command when a phase validates its artifacts itself', async () => {
@@ -263,9 +315,11 @@ describe('canary runner', () => {
             getPhases: () => [phase],
         };
         const report = await runCanary({
+            abortSignal: undefined,
             alert: undefined,
             buildPluginsRoot: process.cwd(),
             cleanup: true,
+            getPublishedAt: unknownPublishTimes,
             install: false,
             networkRetryDelaysMs: [],
             phaseSelection: 'all',
@@ -273,6 +327,7 @@ describe('canary runner', () => {
             root: TEST_ROOT,
             runCommand,
             runId: 'self-validated-run',
+            runtime: undefined,
             target,
         });
 
@@ -301,9 +356,11 @@ describe('canary runner', () => {
         const target = createSyntheticTarget(TEST_ROOT, cleanupOrder);
         const reportPath = path.resolve(TEST_ROOT, 'failed-report.json');
         const promise = runCanary({
+            abortSignal: undefined,
             alert: undefined,
             buildPluginsRoot: process.cwd(),
             cleanup: true,
+            getPublishedAt: unknownPublishTimes,
             install: false,
             networkRetryDelaysMs: [],
             phaseSelection: 'all',
@@ -311,6 +368,7 @@ describe('canary runner', () => {
             root: TEST_ROOT,
             runCommand,
             runId: 'failed-run',
+            runtime: undefined,
             target,
         });
 
@@ -344,9 +402,11 @@ describe('canary runner', () => {
             },
         };
         const report = await runCanary({
+            abortSignal: undefined,
             alert: undefined,
             buildPluginsRoot: process.cwd(),
             cleanup: true,
+            getPublishedAt: unknownPublishTimes,
             install: true,
             networkRetryDelaysMs: [0, 0],
             phaseSelection: 'all',
@@ -354,6 +414,7 @@ describe('canary runner', () => {
             root: TEST_ROOT,
             runCommand: async () => successfulResult(1),
             runId: 'installed-run',
+            runtime: undefined,
             target,
         });
 
@@ -372,9 +433,11 @@ describe('canary runner', () => {
         };
         const reportPath = path.resolve(TEST_ROOT, 'install-failed-report.json');
         const promise = runCanary({
+            abortSignal: undefined,
             alert: undefined,
             buildPluginsRoot: process.cwd(),
             cleanup: true,
+            getPublishedAt: unknownPublishTimes,
             install: true,
             networkRetryDelaysMs: [0, 0],
             phaseSelection: 'all',
@@ -382,6 +445,7 @@ describe('canary runner', () => {
             root: TEST_ROOT,
             runCommand: async () => successfulResult(1),
             runId: 'install-failed-run',
+            runtime: undefined,
             target,
         });
 
@@ -401,9 +465,11 @@ describe('canary runner', () => {
         const cleanupOrder: string[] = [];
         const target = createSyntheticTarget(TEST_ROOT, cleanupOrder);
         const promise = runCanary({
+            abortSignal: undefined,
             alert: undefined,
             buildPluginsRoot: process.cwd(),
             cleanup: false,
+            getPublishedAt: unknownPublishTimes,
             install: false,
             networkRetryDelaysMs: [],
             phaseSelection: 'all',
@@ -411,6 +477,7 @@ describe('canary runner', () => {
             root: TEST_ROOT,
             runCommand,
             runId: 'no-cleanup-run',
+            runtime: undefined,
             target,
         });
 
@@ -513,9 +580,11 @@ describe('canary runner', () => {
             };
             const reportPath = path.resolve(TEST_ROOT, 'classified-report.json');
             const promise = runCanary({
+                abortSignal: undefined,
                 alert: undefined,
                 buildPluginsRoot: process.cwd(),
                 cleanup: true,
+                getPublishedAt: unknownPublishTimes,
                 install: false,
                 networkRetryDelaysMs: [],
                 phaseSelection: 'all',
@@ -523,6 +592,7 @@ describe('canary runner', () => {
                 root: TEST_ROOT,
                 runCommand,
                 runId,
+                runtime: undefined,
                 target,
             });
 
@@ -555,9 +625,11 @@ describe('canary runner', () => {
         const reportPath = path.resolve(TEST_ROOT, 'output-report.json');
         const runId = findRunIdStartingWith(['control']);
         const promise = runCanary({
+            abortSignal: undefined,
             alert: undefined,
             buildPluginsRoot: process.cwd(),
             cleanup: true,
+            getPublishedAt: unknownPublishTimes,
             install: false,
             networkRetryDelaysMs: [],
             phaseSelection: 'all',
@@ -565,6 +637,7 @@ describe('canary runner', () => {
             root: TEST_ROOT,
             runCommand: async () => successfulResult(1),
             runId,
+            runtime: undefined,
             target,
         });
 
@@ -582,9 +655,11 @@ describe('canary runner', () => {
         const reportPath = path.resolve(TEST_ROOT, 'interrupted-report.json');
         const target = createSyntheticTarget(TEST_ROOT, []);
         const promise = runCanary({
+            abortSignal: undefined,
             alert: undefined,
             buildPluginsRoot: process.cwd(),
             cleanup: true,
+            getPublishedAt: unknownPublishTimes,
             install: false,
             networkRetryDelaysMs: [],
             phaseSelection: 'all',
@@ -592,12 +667,62 @@ describe('canary runner', () => {
             root: TEST_ROOT,
             runCommand,
             runId: 'interrupted-run',
+            runtime: undefined,
             target,
         });
 
         await expect(promise).rejects.toThrow(CanaryInterruptedError);
         const serialized = await readFile(reportPath);
         expect(serialized).toContain('"failureKind": "interrupted"');
+    });
+
+    const registryHoldCases = [
+        {
+            description: 'report a failure the npm mirror hold explains as a registry hold',
+            publishedAgoMs: 60 * 60 * 1_000,
+            expected: { error: CanaryRegistryHoldError, failureKind: 'registry' },
+        },
+        {
+            description: 'keep a failure on an older refused version as a target failure',
+            publishedAgoMs: 30 * 24 * 60 * 60 * 1_000,
+            expected: { error: 'build:control failed with exit code 1.', failureKind: 'target' },
+        },
+    ];
+
+    test.each(registryHoldCases)('should $description', async ({ publishedAgoMs, expected }) => {
+        await writeVariantOutputs(TEST_ROOT);
+        const publishedAt = new Date(Date.now() - publishedAgoMs).toISOString();
+        const requested: string[] = [];
+        const getPublishedAt: GetPublishedAt = async ({ name, version }) => {
+            requested.push(`${name}@${version}`);
+            return publishedAt;
+        };
+        const output = '➤ YN0082: │ glob@npm:14.0.6: No candidates found\n';
+        const reportPath = path.resolve(TEST_ROOT, 'registry-hold-report.json');
+        const runId = findRunIdStartingWith(['control']);
+        const target = createSyntheticTarget(TEST_ROOT, []);
+        const promise = runCanary({
+            abortSignal: undefined,
+            alert: undefined,
+            buildPluginsRoot: process.cwd(),
+            cleanup: true,
+            getPublishedAt,
+            install: false,
+            networkRetryDelaysMs: [],
+            phaseSelection: 'all',
+            reportPath,
+            root: TEST_ROOT,
+            runCommand: async () => ({ durationMs: 1, exitCode: 1, output, signal: null }),
+            runId,
+            runtime: undefined,
+            target,
+        });
+
+        await expect(promise).rejects.toThrow(expected.error);
+        expect(requested).toEqual(['glob@14.0.6']);
+        const serialized = await readFile(reportPath);
+        expect(serialized).toContain(`"failureKind": "${expected.failureKind}"`);
+        expect(serialized).toContain('"stage": "phase:webpack-production:control:build"');
     });
 
     test('should write an alert only when the run fails', async () => {
@@ -615,9 +740,11 @@ describe('canary runner', () => {
         const target = createSyntheticTarget(TEST_ROOT, []);
         const runWith = (exitCode: number) =>
             runCanary({
+                abortSignal: undefined,
                 alert,
                 buildPluginsRoot: process.cwd(),
                 cleanup: true,
+                getPublishedAt: unknownPublishTimes,
                 install: false,
                 networkRetryDelaysMs: [],
                 phaseSelection: 'all',
@@ -625,6 +752,7 @@ describe('canary runner', () => {
                 root: TEST_ROOT,
                 runCommand: async () => ({ durationMs: 1, exitCode, output: '', signal: null }),
                 runId,
+                runtime: undefined,
                 target,
             });
 

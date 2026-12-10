@@ -3,7 +3,9 @@
 // Copyright 2019-Present Datadog, Inc.
 
 import retry from 'async-retry';
+import { Duplex } from 'stream';
 import type { RequestInit } from 'undici-types';
+import zlib from 'zlib';
 
 import type { RequestOpts } from '../types';
 
@@ -56,6 +58,20 @@ export type RequestData = {
     headers: Record<string, string>;
 };
 
+// Set once a server answers a zstd request with a 415, so every following request uses gzip.
+let isZstdRejected = false;
+
+// Over a 100 Mbps link, uploading sourcemaps with zstd 6 is ~25% faster than with gzip's default
+// level, for ~10% smaller payloads.
+const getCompression = () => {
+    // zstd is only available from Node.js 22.15 and 23.8.
+    if (typeof zlib.createZstdCompress === 'function' && !isZstdRejected) {
+        const params = { [zlib.constants.ZSTD_c_compressionLevel]: 6 };
+        return { encoding: 'zstd', stream: zlib.createZstdCompress({ params }) };
+    }
+    return { encoding: 'gzip', stream: zlib.createGzip() };
+};
+
 export type FormBuilder = () => Promise<FormData> | FormData;
 
 export const createRequestData = async (options: {
@@ -67,13 +83,16 @@ export const createRequestData = async (options: {
     const form = await getForm();
 
     // Serialize FormData through Request to get a streaming body
-    // and auto-generated headers (boundary) that we can forward while piping through gzip.
+    // and auto-generated headers (boundary) that we can forward while compressing it.
     const req = new Request('fake://url', { method: 'POST', body: form });
 
     // Consume serialization and optional compression fully before starting fetch, so
     // reading file-backed blobs and compressing them happen outside the HTTP request's
     // body-receive deadline. The buffered payload uses memory for each concurrent upload.
-    const rawStream = zip ? req.body!.pipeThrough(new CompressionStream('gzip')) : req.body!;
+    const compression = zip ? getCompression() : undefined;
+    const rawStream = compression
+        ? req.body!.pipeThrough(Duplex.toWeb(compression.stream))
+        : req.body!;
 
     const bodyBuffer = new Uint8Array(await new Response(rawStream).arrayBuffer());
     const data = new ReadableStream<Uint8Array>({
@@ -84,7 +103,7 @@ export const createRequestData = async (options: {
     });
 
     const headers = {
-        'Content-Encoding': zip ? 'gzip' : 'multipart/form-data',
+        'Content-Encoding': compression ? compression.encoding : 'multipart/form-data',
         'Content-Length': String(bodyBuffer.byteLength),
         ...defaultHeaders,
         ...Object.fromEntries(req.headers.entries()),
@@ -93,7 +112,7 @@ export const createRequestData = async (options: {
     return { data, headers };
 };
 
-export const ERROR_CODES_NO_RETRY = [400, 401, 403, 404, 405, 409, 413];
+export const ERROR_CODES_NO_RETRY = [400, 401, 403, 404, 405, 409, 413, 415];
 export const NB_RETRIES = 5;
 
 export const isRetriableFetchError = (error: unknown, signal?: AbortSignal): boolean => {
@@ -135,6 +154,7 @@ export const doRequest = async <T>(opts: RequestOpts): Promise<T> => {
         let response: Response;
         let requestInit: RequestInit;
         let requestHeaders: RequestInit['headers'];
+        let contentEncoding: string | undefined;
         try {
             requestInit = {
                 method,
@@ -164,6 +184,7 @@ export const doRequest = async <T>(opts: RequestOpts): Promise<T> => {
 
             if (typeof getData === 'function') {
                 const { data, headers } = await getData();
+                contentEncoding = headers?.['Content-Encoding'];
                 requestInit.body = data;
                 requestHeaders = { ...requestHeaders, ...headers };
             }
@@ -197,6 +218,11 @@ export const doRequest = async <T>(opts: RequestOpts): Promise<T> => {
                 }
             } catch {
                 // Ignore if body cannot be read.
+            }
+            // A proxy or intake that doesn't accept zstd: retry, as the next body will be gzipped.
+            if (response.status === 415 && contentEncoding === 'zstd') {
+                isZstdRejected = true;
+                throw new Error(`${errorMessage}\nFalling back to gzip.`);
             }
             if (ERROR_CODES_NO_RETRY.includes(response.status)) {
                 bail(new Error(errorMessage));

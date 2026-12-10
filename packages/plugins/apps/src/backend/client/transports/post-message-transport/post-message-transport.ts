@@ -42,15 +42,34 @@ function isExactOrigin(targetOrigin: unknown): targetOrigin is string {
     }
 }
 
+function copyList(candidate: object, key: string): unknown[] | undefined {
+    const list: unknown = key in candidate ? Reflect.get(candidate, key) : undefined;
+    return Array.isArray(list) ? copyByIndex(list) : undefined;
+}
+
+function copyFallback(fallback: unknown): unknown {
+    if (!isRecord(fallback)) {
+        return fallback;
+    }
+    return {
+        label: 'label' in fallback ? fallback.label : undefined,
+        fallbackConnectionId:
+            'fallbackConnectionId' in fallback ? fallback.fallbackConnectionId : undefined,
+    };
+}
+
 function copyBundle(candidate: unknown): DebugBundleResponse | undefined {
     if (!isRecord(candidate)) {
         return undefined;
     }
-    const ids = 'allowedConnectionIds' in candidate ? candidate.allowedConnectionIds : undefined;
-    // Checked on a copy, so only the code and connection ids reach postMessage.
+    // Checked on a copy, so only the bundle's own fields reach postMessage.
     const copy = {
         code: 'code' in candidate ? candidate.code : undefined,
-        allowedConnectionIds: Array.isArray(ids) ? copyByIndex(ids) : undefined,
+        allowedConnectionIds: copyList(candidate, 'allowedConnectionIds'),
+        connectionLabels: copyList(candidate, 'connectionLabels'),
+        connectionLabelFallbacks: copyList(candidate, 'connectionLabelFallbacks')?.map(
+            copyFallback,
+        ),
     };
     return isDebugBundle(copy) ? copy : undefined;
 }

@@ -3,14 +3,27 @@
 // Copyright 2019-Present Datadog, Inc.
 
 import { instrument } from '@datadog/js-instrumentation-wasm';
+import type { InstrumentationOptions } from '@datadog/js-instrumentation-wasm';
+import {
+    WorkerStartupError,
+    WorkerTerminatedError,
+    acquireSharedWorkerPool,
+    getTransformWorkerCount,
+    resolveWorkerScript,
+} from '@dd/core/helpers/workerPool';
 import type { GlobalContext, PluginOptions } from '@dd/core/types';
-import type { NativeBuildContext } from 'unplugin';
+import type { NativeBuildContext, TransformResult } from 'unplugin';
 
 import { PLUGIN_NAME } from './constants';
 import { buildTransformOptions } from './transform';
 import type { PrivacyOptionsWithDefaults } from './types';
+import type { RumPrivacyWorkerResult, RumPrivacyWorkerTask } from './worker';
 
-function getInputSourceMap(nativeBuildContext: NativeBuildContext | undefined): string | undefined {
+const WORKER_FILENAME = 'rum-privacy-worker.js';
+
+function getRawInputSourceMap(
+    nativeBuildContext: NativeBuildContext | undefined,
+): string | object | undefined {
     // Only rspack and webpack expose the input source map. Beyond that, we wouldn't want
     // to process it on other bundlers, because they automatically merge the source maps
     // produced by chained loaders.
@@ -18,14 +31,15 @@ function getInputSourceMap(nativeBuildContext: NativeBuildContext | undefined): 
         return undefined;
     }
 
-    switch (typeof nativeBuildContext.inputSourceMap) {
-        case 'undefined': // There's no input source map.
-            return undefined;
-        case 'string': // There's an input source map in serialized form.
-            return nativeBuildContext.inputSourceMap;
-        default: // There's an input source map in parsed form; we need to serialize it.
-            return JSON.stringify(nativeBuildContext.inputSourceMap);
+    const raw = nativeBuildContext.inputSourceMap;
+    return raw === undefined || raw === null ? undefined : (raw as string | object);
+}
+
+function serializeInputSourceMap(map: string | object | undefined): string | undefined {
+    if (map === undefined) {
+        return undefined;
     }
+    return typeof map === 'string' ? map : JSON.stringify(map);
 }
 
 export const getPrivacyPlugin = (
@@ -40,6 +54,50 @@ export const getPrivacyPlugin = (
     );
     let dictionaryEntryCount = 0;
     let fileCount = 0;
+    let hasLoggedWorkerFallback = false;
+
+    const workerCount = getTransformWorkerCount();
+    const resolvedWorker =
+        workerCount > 0 ? resolveWorkerScript(__dirname, WORKER_FILENAME, __filename) : undefined;
+    const workerPool = resolvedWorker
+        ? acquireSharedWorkerPool<
+              InstrumentationOptions,
+              RumPrivacyWorkerTask,
+              RumPrivacyWorkerResult
+          >(
+              `rum-privacy::${resolvedWorker.workerScriptPath}::${JSON.stringify(transformOptions)}::${workerCount}`,
+              {
+                  workerScriptPath: resolvedWorker.workerScriptPath,
+                  pnpPath: resolvedWorker.pnpPath,
+                  issuerPath: __filename,
+                  initData: transformOptions,
+                  size: workerCount,
+              },
+          )
+        : undefined;
+
+    const runInline = (
+        id: string,
+        code: string,
+        rawMap: string | object | undefined,
+    ): TransformResult => {
+        try {
+            const map = serializeInputSourceMap(rawMap);
+            const result = instrument({ id, code, map }, transformOptions);
+            if (result.privacyDictionarySize === 0) {
+                // Leave the module untouched. Returning `{ code }` without a map
+                // makes bundlers drop the sourcemap mappings of earlier transforms.
+                return null;
+            }
+            dictionaryEntryCount += result.privacyDictionarySize;
+            fileCount++;
+            return result;
+        } catch (e) {
+            log.error(`Instrumentation Error: ${e}`, { forward: true });
+            return null;
+        }
+    };
+
     return {
         name: PLUGIN_NAME,
         // Enforce when the plugin will be executed.
@@ -54,24 +112,47 @@ export const getPrivacyPlugin = (
                 },
             },
             handler(code, id) {
-                try {
-                    const map = getInputSourceMap(this.getNativeBuildContext?.());
-                    const result = instrument({ id, code, map }, transformOptions);
-                    if (result.privacyDictionarySize === 0) {
-                        // Leave the module untouched. Returning `{ code }` without a map
-                        // makes bundlers drop the sourcemap mappings of earlier transforms.
-                        return null;
-                    }
-                    dictionaryEntryCount += result.privacyDictionarySize;
-                    fileCount++;
-                    return result;
-                } catch (e) {
-                    log.error(`Instrumentation Error: ${e}`, { forward: true });
-                    return null;
+                const rawMap = getRawInputSourceMap(this.getNativeBuildContext?.());
+
+                if (!workerPool || workerPool.isBroken) {
+                    return runInline(id, code, rawMap);
                 }
+
+                return workerPool
+                    .run({ id, code, map: rawMap })
+                    .then((result) => {
+                        if (result.unchanged) {
+                            return null;
+                        }
+                        dictionaryEntryCount += result.privacyDictionarySize;
+                        fileCount++;
+                        return {
+                            code: result.code,
+                            map: result.map,
+                        };
+                    })
+                    .catch((e) => {
+                        if (e instanceof WorkerTerminatedError) {
+                            return null;
+                        }
+                        if (e instanceof WorkerStartupError) {
+                            if (!hasLoggedWorkerFallback) {
+                                hasLoggedWorkerFallback = true;
+                                log.warn(
+                                    `RUM Privacy worker failed to start; falling back to inline transforms: ${e.message}`,
+                                );
+                            }
+                            return runInline(id, code, rawMap);
+                        }
+                        log.error(`Instrumentation Error: ${e}`, { forward: true });
+                        return null;
+                    });
             },
         },
-        buildEnd: () => {
+        buildEnd: async () => {
+            if (workerPool) {
+                await workerPool.release();
+            }
             log.debug(
                 `Privacy dictionary will include ${dictionaryEntryCount} entries across ${fileCount} files`,
                 {

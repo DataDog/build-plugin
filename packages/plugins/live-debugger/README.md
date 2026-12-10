@@ -4,6 +4,9 @@ Automatically instrument JavaScript functions at build time to enable Live Debug
 
 <!-- The title and the following line will both be added to the root README.md  -->
 
+> [!NOTE]
+> Browser Live Debugger is in Preview. If you're interested in this feature, contact [Datadog Support](https://docs.datadoghq.com/help/).
+
 ## Table of content <!-- #omit in toc -->
 
 <!-- This is auto generated with yarn cli integrity -->
@@ -99,6 +102,9 @@ liveDebugger?: {
 
 Live Debugger also reads the build's service and version from the top-level [`metadata.service`](#metadataservice) and [`metadata.version`](#metadataversion) options.
 
+> [!IMPORTANT]
+> Setting [`exclude`](#livedebuggerexclude) or [`fileExtensions`](#livedebuggerfileextensions) replaces that option's defaults rather than adding to them. To add to the defaults, spread `helpers.liveDebugger.exclude` or `helpers.liveDebugger.fileExtensions` into your list.
+
 After each production build, the plugin [uploads symbols](#symbol-upload) to Datadog, which Live Debugger needs to add logpoints to your browser application.
 
 ## How it works
@@ -106,11 +112,13 @@ After each production build, the plugin [uploads symbols](#symbol-upload) to Dat
 The Live Debugger plugin automatically instruments all JavaScript functions in your application at build time. It adds lightweight checks that can be activated at runtime without rebuilding your code.
 
 Each instrumented function gets:
-- A function ID that identifies the function and stays the same across builds until the function is renamed or moved
+- A short function ID, which stays the same across builds until the function is renamed or moved
 - A `$dd_probes()` call that returns active probes for that function (or `undefined` if none)
 - Entry point tracking with parameter capture via `$dd_entry()`, which returns a handle identifying the current invocation
 - Return value tracking with local variable capture via `$dd_return()`
-- Exception tracking with variable state at throw time via `$dd_throw()`
+- Exception tracking via `$dd_throw()`, or via `$dd_catch()` when [`exceptionReplay`](#livedebuggerexceptionreplay) is enabled
+
+The SDK keeps the parameters that `$dd_entry()` captured, so `$dd_return()` and `$dd_throw()` only get them again when the function may reassign one. See [Reassigned parameters](./EXAMPLES.md#reassigned-parameters).
 
 The instrumentation checks whether probes are active by calling `$dd_probes(functionId)`. When no probes are active, the function returns `undefined` and all instrumentation is skipped — only the guarded `$dd_probes` call and a conditional check remain on the hot path. When probes exist but none of them produced an entry (sampling, entry conditions, lifetime budgets), `$dd_entry()` returns `undefined` and the return and throw hooks are skipped too. See [Invocation handles](#invocation-handles).
 
@@ -125,15 +133,17 @@ function add(a, b) {
 
 // After
 function add(a, b) {
-    let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.js;add');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('m1pJX-uI2AIf');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b});
         const sum = a + b;
-        return ($dd_rv0 = sum, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, this, {a, b}, {sum}) : $dd_rv0);
-    } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this, {a, b}); throw $dd_e; }
+        return ($dd_rv0 = sum, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {sum}) : $dd_rv0);
+    } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }
 }
 ```
+
+`'m1pJX-uI2AIf'` is the ID of `add` in `src/utils.js`. See [Function IDs](./EXAMPLES.md#function-ids).
 
 This is the most common shape. The transform also handles arrow functions, void and bare returns, multiple returns, local-variable capture, object-literal arrow bodies, derived class constructors (`this` aliasing), anonymous functions, and more. See [**Transformation examples**](./EXAMPLES.md) for the full before/after catalog.
 
@@ -196,9 +206,11 @@ The [`fileExtensions`](#livedebuggerfileextensions) filter is applied independen
 
 ### liveDebugger.exclude
 
-> default: `[/\/node_modules\//, /\.min\.js$/, /\/pyodide-lib\//, /^vite\//, /\0/, /commonjsHelpers\.js$/, /__vite-browser-external/, /@datadog\/browser-/, /browser-sdk\/packages\//]`
+> default: [`helpers.liveDebugger.exclude`](/packages/plugins/live-debugger/src/constants.ts)
 
-Array of file patterns (strings or RegExp) to exclude from instrumentation. By default, the following are excluded:
+Array of file patterns to exclude from instrumentation, written like [`include`](#livedebuggerinclude) patterns. A file is excluded when any pattern matches.
+
+By default, the following are excluded:
 - `node_modules` — Third-party dependencies
 - Minified files (`.min.js`)
 - Bundled third-party Pyodide library (`pyodide-lib/`)
@@ -209,20 +221,41 @@ Array of file patterns (strings or RegExp) to exclude from instrumentation. By d
 - Datadog browser SDK packages (`@datadog/browser-*`, when npm linked)
 - Datadog browser SDK source files (`browser-sdk/packages/`)
 
+Your list replaces the defaults, so files such as `node_modules` are eligible for instrumentation unless your list excludes them too. Instrumenting `node_modules` makes your build slower and your bundle [larger](#bundle-size-impact). To add patterns, spread the defaults into your list:
+
+```ts
+import { datadogWebpackPlugin, helpers } from '@datadog/webpack-plugin';
+
+datadogWebpackPlugin({
+    liveDebugger: {
+        exclude: [...helpers.liveDebugger.exclude, 'src/generated/**'],
+    },
+});
+```
+
+To use only your own patterns, leave out the defaults. With `exclude: []`, every file that matches [`include`](#livedebuggerinclude) and [`fileExtensions`](#livedebuggerfileextensions) is eligible for instrumentation.
+
 ### liveDebugger.fileExtensions
 
-> default: `['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts']`
+> default: [`helpers.liveDebugger.fileExtensions`](/packages/plugins/live-debugger/src/constants.ts)
 
 Non-empty array of file extensions eligible for instrumentation. Extension matching is case-insensitive and is applied in addition to `include` and `exclude`.
 
-Use custom extensions for file IDs containing JavaScript produced by another transform:
+The default extensions are `.js`, `.jsx`, `.ts`, `.tsx`, `.mjs`, `.cjs`, `.mts`, and `.cts`.
+
+Your list replaces the defaults. To also instrument file IDs containing JavaScript produced by another transform, spread the defaults into your list and add their extensions:
 
 ```ts
-liveDebugger: {
-    include: ['src/**'],
-    fileExtensions: ['.js', '.ts', '.vue'],
-}
+import { datadogWebpackPlugin, helpers } from '@datadog/webpack-plugin';
+
+datadogWebpackPlugin({
+    liveDebugger: {
+        fileExtensions: [...helpers.liveDebugger.fileExtensions, '.vue'],
+    },
+});
 ```
+
+To instrument only some extensions, list just those, such as `fileExtensions: ['.ts', '.tsx']`.
 
 Set `fileExtensions: 'all'` to disable the extension guard. This is intended for advanced configurations where `include` fully identifies instrumentable files.
 
@@ -304,13 +337,13 @@ liveDebugger: {
 
 > default: `false`
 
-When `true`, every instrumented function also reports the exceptions that leave it, whether or not a probe is active, so the Browser Debugger SDK can capture the arguments of each frame an error passes through (Exception Replay). The catch block of each instrumented function gets an extra call:
+When `true`, every instrumented function also reports the exceptions that leave it, whether or not a probe is active, so the Browser Debugger SDK can capture the arguments of each frame an error passes through (Exception Replay). The catch block of each instrumented function calls `$dd_catch` instead of `$dd_throw`, with the function's ID and arguments, and with the invocation handle, so active probes get the exception too:
 
 ```javascript
-catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this, {a, b}); if (globalThis.$dd_catch !== void 0) $dd_catch('src/utils.js;add', $dd_e, this, {a, b}); throw $dd_e; }
+catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('m1pJX-uI2AIf', $dd_e, this, {a, b}, $dd_p0); throw $dd_e; }
 ```
 
-The call only runs when an exception leaves the function and Exception Replay is enabled in the SDK, so it adds no measurable cost to calls that don't throw. It repeats each function's ID, which adds 120 to 140 bytes per instrumented function to the uncompressed output, but compresses well. See [Bundle size impact](#bundle-size-impact).
+The call only runs when an exception leaves the function, so it adds no measurable cost to calls that don't throw. It repeats each function's ID and arguments, which grows the uncompressed output but compresses well. See [Bundle size impact](#bundle-size-impact), and the [Exception Replay examples](./EXAMPLES.md#exception-replay).
 
 **Example:**
 
@@ -330,6 +363,8 @@ The upload needs:
 - a [service](#metadataservice) and a [version](#metadataversion);
 - a git repository with a remote, and the [git integration](/README.md#enablegit) enabled;
 - source maps, for the line numbers.
+
+With Rspack's persistent cache, use Rspack 1.4 or later. Earlier versions don't keep the function names with the modules they cache, so the symbols leave out the functions of cached modules.
 
 When something is missing, the plugin logs a warning and skips the upload. Development servers and watch mode don't upload symbols. With esbuild, they upload the first build only, because esbuild doesn't tell plugins whether it's watching. The upload never fails your build, and doesn't add anything to your build output.
 
@@ -351,21 +386,21 @@ Check the size limits your build enforces before enabling Live Debugger, especia
 
 If a chunk no longer fits, raise the limit, or instrument less of your code with [`include`](#livedebuggerinclude), [`exclude`](#livedebuggerexclude), [`namedOnly`](#livedebuggernamedonly), or [`functionTypes`](#livedebuggerfunctiontypes).
 
-[`exceptionReplay`](#livedebuggerexceptionreplay) adds to this growth. On a large application, it added 12% to 15% to the uncompressed size of the instrumented output, and 0.5% to 1.2% to the gzipped size.
+[`exceptionReplay`](#livedebuggerexceptionreplay) adds to this growth, because the catch block of every instrumented function repeats the function's ID and arguments. Most of it compresses away.
 
 ## Runtime requirements
 
-The instrumented code calls four global functions at runtime: `$dd_probes`, `$dd_entry`, `$dd_return`, and `$dd_throw`, plus `$dd_catch` when [`exceptionReplay`](#livedebuggerexceptionreplay) is enabled. These are provided by the **Datadog Browser Debugger SDK** (`@datadog/browser-debugger`).
+The instrumented code calls four global functions at runtime: `$dd_probes`, `$dd_entry`, `$dd_return`, and `$dd_throw`, or `$dd_catch` instead of `$dd_throw` when [`exceptionReplay`](#livedebuggerexceptionreplay) is enabled. These are provided by the **Datadog Browser Debugger SDK** (`@datadog/browser-debugger`).
 
 ### Safe fallback when the SDK is absent
 
 Every instrumented function only calls `$dd_probes` when it is defined:
 
 ```javascript
-let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/utils.js;add');
+let $dd_p0 = globalThis.$dd_probes && $dd_probes('m1pJX-uI2AIf');
 ```
 
-This ensures that instrumented code never crashes, even if the SDK has not been loaded. Without the SDK, `$dd_p0` is falsy, which causes all `$dd_entry`, `$dd_return`, and `$dd_throw` calls to be skipped (they are guarded by `if (probe)` checks). The `$dd_catch` call has its own `globalThis.$dd_catch !== void 0` guard, so it's skipped until the SDK enables Exception Replay.
+This ensures that instrumented code never crashes, even if the SDK has not been loaded. Without the SDK, `$dd_p0` is falsy, which causes all `$dd_entry`, `$dd_return`, and `$dd_throw` calls to be skipped (they are guarded by `if (probe)` checks). The `$dd_catch` call has its own `globalThis.$dd_catch` guard, so it's skipped until the SDK defines it.
 
 This also covers instrumented code that runs in another global scope than the page, such as a sandboxed iframe, a worker built from a string, or a function converted to a string and evaluated elsewhere. That code runs normally, but its probes can't fire unless the Browser Debugger SDK is initialized in the same global scope.
 
@@ -393,12 +428,12 @@ Each instrumented function holds a single binding that identifies the call curre
 
 ```js
 function add(a, b) {
-    let $dd_p0 = globalThis.$dd_probes !== void 0 && $dd_probes('src/math.ts;add');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('BdQXoSdKDDIx');
     try {
         let $dd_rv0;
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b});
-        return ($dd_rv0 = a + b, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, this, {a, b}) : $dd_rv0);
-    } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, this, {a, b}); throw $dd_e; }
+        return ($dd_rv0 = a + b, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0);
+    } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }
 }
 ```
 
@@ -406,11 +441,13 @@ function add(a, b) {
 
 `$dd_entry` returns `undefined` when no probe produced an entry (sampling, entry conditions, lifetime budgets). The exit guards are then false and the return and throw hooks are skipped entirely.
 
-Two properties of this contract are load-bearing for the generated code:
+Four properties of this contract are load-bearing for the generated code:
 
-- **The handle is opaque.** Instrumented code only stores it and passes it back. Per-invocation state belongs inside the handle, never in additional positional parameters.
+- **The handle is opaque.** Instrumented code only stores it and passes it back. Per-invocation state belongs inside the handle, never in additional positional parameters. When no probe produced an entry, the binding holds a falsy value. If `$dd_entry` throws, it still holds what `$dd_probes` returned.
 - **`$dd_return` returns the value it is given.** Its result *is* the instrumented function's return value, so the hooks' parameter positions cannot be reordered without changing what applications return.
+- **The SDK keeps the receiver and the arguments `$dd_entry` gets.** `$dd_return` and `$dd_throw` only get them again when they may have changed: the arguments when the function may reassign a parameter, and the receiver in arrow functions inside derived class constructors, where `this` is only available once `super()` returns. `$dd_catch` always gets them, because Exception Replay needs them when no probe is active.
+- **`$dd_catch` reports exceptions to probes too.** In builds with [`exceptionReplay`](#livedebuggerexceptionreplay), it's the only hook an exception reaches, so the SDK defines it whenever it defines `$dd_probes`, and reports the exception to the handle's probes whether or not Exception Replay is enabled.
 
 ### Activating probes
 
-When the Debugger SDK loads and `DD_DEBUGGER.init()` is called, it defines `$dd_probes` and sets up `$dd_entry`, `$dd_return`, and `$dd_throw`. Probes begin working immediately on the next function invocation — no rebuild required. The ordering of SDK initialization vs. application code execution does not matter.
+When the Debugger SDK loads and `DD_DEBUGGER.init()` is called, it defines `$dd_probes` and sets up `$dd_entry`, `$dd_return`, `$dd_throw`, and `$dd_catch`. Probes begin working immediately on the next function invocation — no rebuild required. The ordering of SDK initialization vs. application code execution does not matter.

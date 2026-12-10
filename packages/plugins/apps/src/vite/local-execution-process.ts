@@ -17,11 +17,14 @@ import { StringDecoder } from 'node:string_decoder';
 import { pathToFileURL } from 'node:url';
 import type { HotPayload } from 'vite';
 
+import type { ExtractedConnections } from '../backend/ast-parsing/extract-connection-ids-from-module-graph';
+import { toConnectionLabelFields } from '../backend/connection-labels';
 import { isActionCatalogInstalled, isDatadogAppsBackendInstalled } from '../backend/shared';
 import type { BackendFunction, BackendOutputs } from '../backend/types';
 import { LOCAL_EXECUTION_LOAD_SUFFIX } from '../constants';
 import type { LongPollingOptions } from '../types';
 
+import { loadConnectionLabelsHelper } from './connection-labels-helper';
 import { UNRESTRICTED_LOCAL_EXECUTION_WARNING } from './local-execution-limits';
 import type { ChildStartConfig, ParentMessage } from './local-execution-protocol';
 import {
@@ -61,7 +64,7 @@ export interface LocalExecutionRequest {
     args: unknown[];
     executeAction: ExecuteAction;
     getRuntimeContext: GetRuntimeContext;
-    getAllowedConnectionIds: (entryId: string) => Promise<string[]>;
+    getConnections: (entryId: string) => Promise<ExtractedConnections>;
     timeoutMs: number;
     longPolling: Required<LongPollingOptions>;
 }
@@ -169,10 +172,11 @@ export function resolveViteModuleRunner(projectRoot: string): string | undefined
     }
 }
 
-// Node's own TLS and time zone settings, which a corporate proxy or a test may need; never app keys.
+// Let Node start with only its runtime settings. Install developer variables after startup.
 const NODE_RUNTIME_ENV = ['NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'TZ'];
+const PRIVATE_DEV_ENV =
+    /^(?:NODE_OPTIONS|NODE_TLS_REJECT_UNAUTHORIZED|NODE_CHANNEL_(?:FD|SERIALIZATION_MODE)|(?:DD|DATADOG)_(?:API_KEY|APP_KEY|OAUTH_ACCESS_TOKEN))$/i;
 
-/** Production gives each call a fresh environment without the developer's variables or keys. */
 function buildChildEnv(tmpDir: string): typeof process.env {
     const env: typeof process.env = { TMPDIR: tmpDir };
     for (const name of NODE_RUNTIME_ENV) {
@@ -619,23 +623,40 @@ export function createChildProcessExecutor(
             });
 
             startLoadTimer();
-            reply({ type: 'start', config });
+            const environment: NonNullable<ChildStartConfig['environment']> = [];
+            for (const [name, value] of Object.entries(process.env)) {
+                if (value !== undefined && !PRIVATE_DEV_ENV.test(name)) {
+                    environment.push([name, value]);
+                }
+            }
+            reply({ type: 'start', config: { ...config, environment } });
         });
     };
 
     const execute: LocalExecutor = async (request) => {
-        const { func, args, executeAction, getRuntimeContext, getAllowedConnectionIds } = request;
+        const { func, args, executeAction, getRuntimeContext, getConnections } = request;
         refuseIfClosed(func);
         const displayName = `${func.relativePath}/${func.name}`;
-        const runtimeContext = await getRuntimeContext();
-        assertValidRuntimeContext(runtimeContext);
-        const connectionIdsResolving = getAllowedConnectionIds(func.absolutePath);
-        const allowedConnectionIds = await withTimeout(
-            connectionIdsResolving,
+        const connectionsResolving = getConnections(func.absolutePath);
+        const { connectionIds: codeConnectionIds, connectionLabels } = await withTimeout(
+            connectionsResolving,
             request.timeoutMs,
             `Resolving allowed connections for "${displayName}"`,
         );
+        // The server resolves only the labels a query lists, as it does for an uploaded one.
+        const labelFields = toConnectionLabelFields(connectionLabels);
+        const runtimeContext = await getRuntimeContext(labelFields);
+        assertValidRuntimeContext(runtimeContext);
+        // As a deployed run does, the server's resolved connections join the code's own.
+        const { helper: connectionLabelsHelper } = await loadConnectionLabelsHelper(projectRoot);
+        const resolvedConnectionIds =
+            connectionLabelsHelper?.getResolvedConnectionIds(
+                runtimeContext,
+                labelFields.connectionLabels,
+            ) ?? [];
+        const allowedConnectionIds = [...new Set([...codeConnectionIds, ...resolvedConnectionIds])];
         const actionCatalogInstalled = isActionCatalogInstalled(projectRoot);
+        const connectionLabelsInstalled = connectionLabelsHelper !== undefined;
         const appsBackendInstalled = isDatadogAppsBackendInstalled(projectRoot);
         callCount += 1;
         return runChild({
@@ -653,6 +674,7 @@ export function createChildProcessExecutor(
                 args,
                 runtimeContext,
                 actionCatalogInstalled,
+                connectionLabelsInstalled,
                 appsBackendInstalled,
                 flushTimeoutMs,
             },

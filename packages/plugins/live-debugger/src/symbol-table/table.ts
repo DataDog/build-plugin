@@ -2,7 +2,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
-import { isOutsideRoot } from '../paths';
+import { FUNCTION_ID_SEPARATOR } from '../constants';
+import { isOutsideRoot } from '../transform/functionIdPath';
 import { parseFunctionId } from '../transform/functionId';
 
 import type {
@@ -17,8 +18,22 @@ export type SymbolTableResult = {
     table: SymbolTable;
     // Module paths of functions dropped because they're outside the repository.
     outsideModulePaths: Set<string>;
-    // Function IDs that couldn't be parsed.
-    invalidFunctionIds: Set<string>;
+    // Function IDs dropped because no module kept their readable ID, for instance because a
+    // bundler cache dropped it.
+    unnamedFunctionIds: Set<string>;
+    // Readable IDs that couldn't be parsed.
+    invalidReadableIds: Set<string>;
+};
+
+// The readable ID that a function ID is the hash of. A cache can also return modules that a version
+// of the plugin from before the hashes instrumented, whose function IDs are still readable IDs. A
+// hash never contains the separator.
+const getReadableId = (functionId: string, readableIds: ReadonlyMap<string, string>) => {
+    const readableId = readableIds.get(functionId);
+    if (readableId === undefined && functionId.includes(FUNCTION_ID_SEPARATOR)) {
+        return functionId;
+    }
+    return readableId;
 };
 
 const formatPosition = (position: SourcePosition | undefined) =>
@@ -65,13 +80,20 @@ const removeUnlocatedCopies = (entries: SymbolTableEntry[]): SymbolTableEntry[] 
     });
 };
 
-// Map the output's chunks to one entry per function, deduplicated across chunks.
-export const buildSymbolTable = (chunks: ChunkFunctions[]): SymbolTableResult => {
+/**
+ * Map the output's chunks to one entry per function, deduplicated across chunks. Each function
+ * takes its file and name from the readable ID that its function ID is the hash of.
+ */
+export const buildSymbolTable = (
+    chunks: ChunkFunctions[],
+    readableIds: ReadonlyMap<string, string>,
+): SymbolTableResult => {
     const entries = new Map<string, SymbolTableEntry>();
     const fileChunkDebugIds = new Map<string, Set<string>>();
     const chunkDebugIds = new Set<string>();
     const outsideModulePaths = new Set<string>();
-    const invalidFunctionIds = new Set<string>();
+    const unnamedFunctionIds = new Set<string>();
+    const invalidReadableIds = new Set<string>();
     let hasCompleteDebugIds = true;
 
     for (const chunk of chunks) {
@@ -98,9 +120,17 @@ export const buildSymbolTable = (chunks: ChunkFunctions[]): SymbolTableResult =>
         };
 
         for (const chunkFunction of chunk.functions) {
-            const parsedId = parseFunctionId(chunkFunction.functionId);
+            const readableId = getReadableId(chunkFunction.functionId, readableIds);
+            if (readableId === undefined) {
+                unnamedFunctionIds.add(chunkFunction.functionId);
+                keys.push(undefined);
+                sourceFiles.push(undefined);
+                continue;
+            }
+
+            const parsedId = parseFunctionId(readableId);
             if (!parsedId) {
-                invalidFunctionIds.add(chunkFunction.functionId);
+                invalidReadableIds.add(readableId);
                 keys.push(undefined);
                 sourceFiles.push(undefined);
                 continue;
@@ -155,5 +185,5 @@ export const buildSymbolTable = (chunks: ChunkFunctions[]): SymbolTableResult =>
         fileChunkDebugIds: hasCompleteDebugIds ? sortedFileChunkDebugIds : undefined,
     };
 
-    return { table, outsideModulePaths, invalidFunctionIds };
+    return { table, outsideModulePaths, unnamedFunctionIds, invalidReadableIds };
 };

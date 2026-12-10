@@ -26,7 +26,7 @@
         "@rollup/plugin-esm-shim": "0.1.8",
         "@types/chalk": "2.2.0",
         "@types/lodash.template": "^4",
-        "@types/node": "^20",
+        "@types/node": "^22",
         "lodash.template": "4.5.0",
         "ts-node": "10.9.2",
         "typescript": "5.4.3"
@@ -41,6 +41,7 @@
         "@dd/core": "workspace:*",
         "@dd/error-tracking-plugin": "workspace:*",
         "@dd/factory": "workspace:*",
+        "@dd/live-debugger-plugin": "workspace:*",
         "@dd/metrics-plugin": "workspace:*",
         "@dd/rum-plugin": "workspace:*",
         "@inquirer/checkbox": "2.3.3",
