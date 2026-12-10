@@ -506,7 +506,11 @@ Babel peer dependencies into the checkout, and generates
 `vite.config.live-debugger-canary.mjs`, which wraps Chatwoot's unmodified Vite
 config. Live Debugger doesn't instrument `.vue` files by default, so the
 generated config adds `.vue` to `liveDebugger.fileExtensions`, and the canary
-fails when an instrumented build has no function from a `.vue` file. Cleanup
+fails when an instrumented build has no function from a `.vue` file. Function
+IDs don't say which file a function is in, so each instrumented build writes
+its symbols to `live-debugger-symbols.json`, next to its output directory,
+through `DD_LIVE_DEBUGGER_SYMBOLS_PATH`, and the canary looks for a `.vue` file
+in them. Cleanup
 restores `package.json` and `pnpm-lock.yaml`, then reinstalls the checkout's
 dependencies. Every variant is a production build, written to
 `public/vite-live-debugger-canary/`, which Chatwoot's `.gitignore` covers.
