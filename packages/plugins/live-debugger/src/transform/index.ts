@@ -597,8 +597,7 @@ function injectInstrumentation(
     // engines don't fast-path. It adds no string literal, which RUM privacy would
     // collect, and keeps the bare call whose function ID RUM privacy leaves inline.
     // It tests the value's truthiness rather than comparing it with `void 0`, which
-    // parses faster but costs a few nanoseconds more per call in some of V8's tiers;
-    // see CONTRIBUTING.md.
+    // parses faster but costs a few nanoseconds more per call in some of V8's tiers.
     const probeDecl = `let ${probeVarName} = globalThis.${LIVE_DEBUGGER_PROBES_FUNCTION} && ${LIVE_DEBUGGER_PROBES_FUNCTION}('${functionId}');`;
     const entryCall = `if (${probeVarName}) ${probeVarName} = $dd_entry(${probeVarName}, ${receiverArg}${argsArg});`;
     // Exception Replay calls `$dd_catch` for every exception leaving the function, whether or not

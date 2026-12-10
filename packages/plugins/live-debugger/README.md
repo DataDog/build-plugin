@@ -118,9 +118,7 @@ Each instrumented function gets:
 - Return value tracking with local variable capture via `$dd_return()`
 - Exception tracking via `$dd_throw()`, or via `$dd_catch()` when [`exceptionReplay`](#livedebuggerexceptionreplay) is enabled
 
-The SDK keeps the parameters that `$dd_entry()` captured, so `$dd_return()` and `$dd_throw()` only get them again when the function may reassign one. See [Reassigned parameters](./EXAMPLES.md#reassigned-parameters).
-
-The instrumentation checks whether probes are active by calling `$dd_probes(functionId)`. When no probes are active, the function returns `undefined` and all instrumentation is skipped — only the guarded `$dd_probes` call and a conditional check remain on the hot path. When probes exist but none of them produced an entry (sampling, entry conditions, lifetime budgets), `$dd_entry()` returns `undefined` and the return and throw hooks are skipped too. See [Invocation handles](#invocation-handles).
+The instrumentation checks for active probes via `$dd_probes(functionId)`. When no probes are active, it returns `undefined` and skips the remaining hooks. When probes exist but none trigger an entry (due to sampling, conditions, or budgets), `$dd_entry()` returns `undefined` and skips the exit hooks too. See [Invocation handles](#invocation-handles).
 
 **Example transformation:**
 
@@ -424,29 +422,9 @@ The global is defined even when all the fields are omitted. The first chunk to e
 
 ### Invocation handles
 
-Each instrumented function holds a single binding that identifies the call currently running:
+Each instrumented function keeps a function-scoped binding (`$dd_p0`) for the active call. `$dd_probes` returns the probes registered for the function, and `$dd_entry` replaces them with an opaque handle for that invocation. Because the binding is local to each call, concurrent asynchronous invocations pair their own entry and exit hooks even when they finish out of order.
 
-```js
-function add(a, b) {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('BdQXoSdKDDIx');
-    try {
-        let $dd_rv0;
-        if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b});
-        return ($dd_rv0 = a + b, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0);
-    } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }
-}
-```
-
-`$dd_probes` returns the probes registered for the function, and `$dd_entry` exchanges them for an opaque handle identifying this one invocation. Because the binding is function-scoped, every exit path hands the exit hooks the handle belonging to their own call — so overlapping asynchronous invocations are paired correctly even when they finish out of entry order.
-
-`$dd_entry` returns `undefined` when no probe produced an entry (sampling, entry conditions, lifetime budgets). The exit guards are then false and the return and throw hooks are skipped entirely.
-
-Four properties of this contract are load-bearing for the generated code:
-
-- **The handle is opaque.** Instrumented code only stores it and passes it back. Per-invocation state belongs inside the handle, never in additional positional parameters. When no probe produced an entry, the binding holds a falsy value. If `$dd_entry` throws, it still holds what `$dd_probes` returned.
-- **`$dd_return` returns the value it is given.** Its result *is* the instrumented function's return value, so the hooks' parameter positions cannot be reordered without changing what applications return.
-- **The SDK keeps the receiver and the arguments `$dd_entry` gets.** `$dd_return` and `$dd_throw` only get them again when they may have changed: the arguments when the function may reassign a parameter, and the receiver in arrow functions inside derived class constructors, where `this` is only available once `super()` returns. `$dd_catch` always gets them, because Exception Replay needs them when no probe is active.
-- **`$dd_catch` reports exceptions to probes too.** In builds with [`exceptionReplay`](#livedebuggerexceptionreplay), it's the only hook an exception reaches, so the SDK defines it whenever it defines `$dd_probes`, and reports the exception to the handle's probes whether or not Exception Replay is enabled.
+When no probe produces an entry (due to sampling, entry conditions, or lifetime budgets), `$dd_entry` returns `undefined` and the return and throw hooks are skipped. The SDK retains the receiver and arguments passed to `$dd_entry`, so exit hooks only receive them again if they may have changed (see [Reassigned parameters](./EXAMPLES.md#reassigned-parameters)).
 
 ### Activating probes
 
