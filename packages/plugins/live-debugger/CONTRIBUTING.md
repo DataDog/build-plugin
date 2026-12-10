@@ -510,9 +510,10 @@ fails when an instrumented build has no function from a `.vue` file. Function
 IDs don't say which file a function is in, so each instrumented build writes
 its symbols to `live-debugger-symbols.json`, next to its output directory,
 through `DD_LIVE_DEBUGGER_SYMBOLS_PATH`, and the canary looks for a `.vue` file
-in them. Cleanup
-restores `package.json` and `pnpm-lock.yaml`, then reinstalls the checkout's
-dependencies. Every variant is a production build, written to
+in them. Unlike the other targets, Chatwoot's instrumented build times include
+generating the symbols, as builds that upload them do. That takes about a
+second. Cleanup restores `package.json` and `pnpm-lock.yaml`, then reinstalls
+the checkout's dependencies. Every variant is a production build, written to
 `public/vite-live-debugger-canary/`, which Chatwoot's `.gitignore` covers.
 Chatwoot's Vite config uses `vite-plugin-ruby`, which ignores `--outDir`, so
 each build sets `VITE_RUBY_PUBLIC_DIR` instead. It leaves

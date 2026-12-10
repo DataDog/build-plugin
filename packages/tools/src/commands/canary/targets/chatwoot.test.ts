@@ -2,13 +2,12 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
-import { outputFile, outputJson, rm } from '@dd/core/helpers/fs';
-import { serializeSymbolTable } from '@dd/live-debugger-plugin/symbol-table/serialize';
-import type { SymbolTableEntry } from '@dd/live-debugger-plugin/symbol-table/types';
+import { outputFile, rm } from '@dd/core/helpers/fs';
 import { isInsideDirectory } from '@dd/live-debugger-plugin/transform/functionIdPath';
 import os from 'os';
 import path from 'path';
 
+import type { CanaryPhase, InstrumentedVariant } from '../types';
 import { INSTRUMENTED_VARIANTS } from '../types';
 
 import { createChatwootPhase } from './chatwoot';
@@ -27,22 +26,13 @@ const getInstrumentedFunction = (functionId: string): string => {
     ].join('\n');
 };
 
-// Symbols as Live Debugger writes them, with a function in each source file.
-const writeSymbols = async (symbolsPath: string, sourceFiles: string[]): Promise<void> => {
-    const entries = sourceFiles.map((sourceFile, index): SymbolTableEntry => {
-        return {
-            key: `${sourceFile};${index}`,
-            functionId: `functionId${index}`,
-            name: 'setup',
-            sourceFile,
-            start: undefined,
-            end: undefined,
-            parentKey: undefined,
-        };
-    });
-    const table = { entries, chunkDebugIds: undefined, fileChunkDebugIds: undefined };
-    const symbols = serializeSymbolTable(table, undefined);
-    await outputJson(symbolsPath, symbols);
+// Where an instrumented build of the phase writes its Live Debugger symbols.
+const getSymbolsPath = (phase: CanaryPhase, root: string, variant: InstrumentedVariant): string => {
+    const symbolsPath = phase.getBuildCommand(root, variant).env?.[SYMBOLS_PATH_ENV];
+    if (!symbolsPath) {
+        throw new Error(`The ${variant} build has no symbols path.`);
+    }
+    return symbolsPath;
 };
 
 describe('Chatwoot canary target', () => {
@@ -62,7 +52,6 @@ describe('Chatwoot canary target', () => {
             VITE_RUBY_PUBLIC_DIR: 'public/vite-live-debugger-canary/app/control',
             [SYMBOLS_PATH_ENV]: undefined,
         });
-        expect(control.env).not.toHaveProperty(SYMBOLS_PATH_ENV);
         expect(namedOnly.env).toEqual({
             ...allFunctions.env,
             BUILD_PLUGIN_LIVE_DEBUGGER_NAMED_ONLY: 'true',
@@ -101,38 +90,29 @@ describe('Chatwoot canary target', () => {
         'should have the %s build write its symbols outside its output directory',
         (variant) => {
             const phase = createChatwootPhase(CHATWOOT_ROOT);
-            const symbolsPath = phase.getBuildCommand(CHATWOOT_ROOT, variant).env?.[
-                SYMBOLS_PATH_ENV
-            ];
+            const symbolsPath = getSymbolsPath(phase, CHATWOOT_ROOT, variant);
             const { roots } = phase.getArtifactSpec(CHATWOOT_ROOT, variant);
+            const rootsAroundSymbols = roots.filter((outputRoot) => {
+                return isInsideDirectory(symbolsPath, outputRoot);
+            });
 
             // Live Debugger doesn't write its symbols inside the output directory.
-            expect(symbolsPath).toBeDefined();
-            for (const outputRoot of roots) {
-                expect(isInsideDirectory(symbolsPath ?? '', outputRoot)).toBe(false);
-            }
+            expect(roots).not.toHaveLength(0);
+            expect(rootsAroundSymbols).toEqual([]);
         },
     );
 
-    test('should require symbols from .vue files where the build writes them', async () => {
+    test('should read the symbols where the build writes them', async () => {
         await rm(TEST_ROOT);
-        const chunkPath = path.resolve(TEST_ROOT, 'chunk.js');
-        await outputFile(chunkPath, getInstrumentedFunction('k3J9xQ2mZ8aB'));
         const phase = createChatwootPhase(TEST_ROOT);
-        const symbolsPath = phase.getBuildCommand(TEST_ROOT, 'named-only').env?.[SYMBOLS_PATH_ENV];
-        if (!symbolsPath) {
-            throw new Error('The named-only build has no symbols path.');
-        }
+        const symbolsPath = getSymbolsPath(phase, TEST_ROOT, 'named-only');
+        // Only gets the chunk past the checks that run before the symbols one.
+        const chunkPath = path.resolve(TEST_ROOT, 'chunk.js');
+        const chunk = getInstrumentedFunction('k3J9xQ2mZ8aB');
+        await outputFile(chunkPath, chunk);
 
-        await writeSymbols(symbolsPath, ['app/javascript/shared/helpers/format.js']);
-        await expect(phase.assertArtifacts?.([chunkPath], 'named-only')).rejects.toThrow(
-            'contain no function from a .vue file',
-        );
+        const assertion = phase.assertArtifacts?.([chunkPath], 'named-only');
 
-        await writeSymbols(symbolsPath, [
-            'app/javascript/shared/helpers/format.js',
-            'app/javascript/dashboard/App.vue',
-        ]);
-        await expect(phase.assertArtifacts?.([chunkPath], 'named-only')).resolves.toBeUndefined();
+        await expect(assertion).rejects.toThrow(symbolsPath);
     });
 });

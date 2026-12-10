@@ -137,9 +137,9 @@ describe('Live Debugger canary assertions', () => {
     test.each(acceptedSymbolsCases)('should $description', async ({ variant, symbols }) => {
         const symbolsPath = await writeSymbolsFile(symbols);
 
-        await expect(
-            assertSymbolsIncludeFileExtension(symbolsPath, variant, '.vue'),
-        ).resolves.toBeUndefined();
+        const assertion = assertSymbolsIncludeFileExtension(symbolsPath, variant, '.vue');
+
+        await expect(assertion).resolves.toBeUndefined();
     });
 
     const rejectedSymbolsCases: {
@@ -167,8 +167,8 @@ describe('Live Debugger canary assertions', () => {
     test.each(rejectedSymbolsCases)('should $description', async ({ symbols, error }) => {
         const symbolsPath = await writeSymbolsFile(symbols);
 
-        await expect(
-            assertSymbolsIncludeFileExtension(symbolsPath, 'named-only', '.vue'),
-        ).rejects.toThrow(error);
+        const assertion = assertSymbolsIncludeFileExtension(symbolsPath, 'named-only', '.vue');
+
+        await expect(assertion).rejects.toThrow(error);
     });
 });
