@@ -20,21 +20,39 @@ const LOCALHOST_ADDRESSES = new Set(['::', '0.0.0.0', '::1', '127.0.0.1']);
 /** The part of a `ViteDevServer` the record needs. */
 export interface RecordedServer {
     httpServer: Pick<Server, 'address' | 'on' | 'once'> | null;
-    config: { mode: string; server: { https?: unknown } };
+    config: { server: { https?: unknown } };
 }
 
 export interface DevServerState {
     url: string;
-    /** The server's Vite mode, so `datadog-apps run --verify` only reuses a dev-verify server. */
-    mode: string;
+    /** Lets readers ignore the record of a server that died without removing it, as on Ctrl-C. */
+    pid: number;
     // Tells this server's record from a restarted one's, which can share its port and pid.
     id: string;
 }
 
+// As Firebase's emulator hub checks its locator file: EPERM means alive, under another user.
+function isProcessAlive(pid: number): boolean {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (error: any) {
+        return error.code === 'EPERM';
+    }
+}
+
+function recordedPid(statePath: string): number | undefined {
+    try {
+        const { pid } = JSON.parse(readFileSync(statePath));
+        return typeof pid === 'number' ? pid : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 /**
- * Records the dev server's address once it listens, and removes the record when it closes,
- * unless another server has replaced it since. A server that crashes leaves its record behind,
- * so readers must check the server still answers.
+ * Records the dev server's address once it listens, unless another live server has, and
+ * removes the record when it closes, unless another server has replaced it since.
  */
 export function recordDevServerState(server: RecordedServer, root: string, log: Logger): void {
     const { httpServer } = server;
@@ -49,6 +67,12 @@ export function recordDevServerState(server: RecordedServer, root: string, log: 
         if (!address || typeof address === 'string') {
             return;
         }
+        // Leave a live server's record alone, such as yours while `datadog-apps run` starts its own.
+        const otherPid = recordedPid(statePath);
+        if (otherPid !== undefined && otherPid !== process.pid && isProcessAlive(otherPid)) {
+            log.debug(`Not recording this dev server: process ${otherPid} has, in ${statePath}.`);
+            return;
+        }
         const protocol = server.config.server.https ? 'https' : 'http';
         const host = LOCALHOST_ADDRESSES.has(address.address)
             ? 'localhost'
@@ -57,7 +81,7 @@ export function recordDevServerState(server: RecordedServer, root: string, log: 
               : address.address;
         const state: DevServerState = {
             url: `${protocol}://${host}:${address.port}`,
-            mode: server.config.mode,
+            pid: process.pid,
             id: randomUUID(),
         };
         written = JSON.stringify(state);

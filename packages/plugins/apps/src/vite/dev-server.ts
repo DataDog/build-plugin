@@ -975,9 +975,11 @@ async function findFunctionByFile(
         throw new HttpError(400, 'Missing or invalid file or exportName');
     }
     const absolutePath = path.resolve(projectRoot, file);
+    // `datadog-apps run` sends an absolute path; show it relative to the project.
+    const shown = toPosixPath(path.relative(projectRoot, absolutePath));
     const notInProject = new HttpError(
         400,
-        `"${file}" is not a .backend.ts, .tsx, .js or .jsx file inside the project.`,
+        `"${shown}" is not a .backend.ts, .tsx, .js or .jsx file inside the project.`,
     );
     if (!isInside(projectRoot, absolutePath) || !BACKEND_FILE_RE.test(absolutePath)) {
         throw notInProject;
@@ -989,7 +991,7 @@ async function findFunctionByFile(
     try {
         realFilePath = await realpath(absolutePath);
     } catch {
-        throw new HttpError(404, `File "${file}" not found`);
+        throw new HttpError(404, `File "${shown}" not found`);
     }
     // A symlink inside the project can point outside it.
     if (!isInside(await realpath(projectRoot), realFilePath)) {
@@ -1005,7 +1007,7 @@ async function findFunctionByFile(
     }
     const exportNames = functions.map((f) => f.name);
     if (functions.length === 0) {
-        throw new HttpError(404, `"${file}" exports no backend functions`);
+        throw new HttpError(404, `"${shown}" exports no backend functions`);
     }
     if (exportName === undefined) {
         if (functions.length === 1) {
@@ -1013,7 +1015,7 @@ async function findFunctionByFile(
         }
         throw new ExportNotFoundError(
             400,
-            `"${file}" exports several backend functions (${exportNames.join(', ')}). Name one, as file#export.`,
+            `"${shown}" exports several backend functions (${exportNames.join(', ')}). Name one, as file#export.`,
             exportNames,
         );
     }
@@ -1021,7 +1023,7 @@ async function findFunctionByFile(
     if (!func) {
         throw new ExportNotFoundError(
             404,
-            `"${file}" has no exported backend function "${exportName}". Its exports: ${exportNames.join(', ')}.`,
+            `"${shown}" has no exported backend function "${exportName}". Its exports: ${exportNames.join(', ')}.`,
             exportNames,
         );
     }

@@ -5,6 +5,7 @@
 import { existsSync, outputFileSync, readFileSync, rmSync } from '@dd/core/helpers/fs';
 import { getTempWorkingDir } from '@dd/tests/_jest/helpers/env';
 import { getMockLogger } from '@dd/tests/_jest/helpers/mocks';
+import { spawnSync } from 'child_process';
 import http from 'http';
 import type { AddressInfo } from 'net';
 import path from 'path';
@@ -12,8 +13,8 @@ import path from 'path';
 import type { RecordedServer } from './dev-server-state';
 import { DEV_SERVER_STATE_PATH, recordDevServerState } from './dev-server-state';
 
-function fakeServer(httpServer: http.Server | null, mode = 'development'): RecordedServer {
-    return { httpServer, config: { mode, server: {} } };
+function fakeServer(httpServer: http.Server | null): RecordedServer {
+    return { httpServer, config: { server: {} } };
 }
 
 const listen = (httpServer: http.Server) =>
@@ -34,9 +35,9 @@ describe('recordDevServerState', () => {
         rmSync(root);
     });
 
-    test('Should record the address and mode while the server listens, and remove it on close', async () => {
+    test('Should record the address and pid while the server listens, and remove them on close', async () => {
         const httpServer = http.createServer();
-        recordDevServerState(fakeServer(httpServer, 'dev-verify'), root, getMockLogger());
+        recordDevServerState(fakeServer(httpServer), root, getMockLogger());
 
         await listen(httpServer);
         const address = httpServer.address();
@@ -45,7 +46,7 @@ describe('recordDevServerState', () => {
         }
         expect(JSON.parse(readFileSync(statePath))).toEqual({
             url: `http://localhost:${address.port}`,
-            mode: 'dev-verify',
+            pid: process.pid,
             id: expect.any(String),
         });
 
@@ -69,11 +70,38 @@ describe('recordDevServerState', () => {
         expect(JSON.parse(readFileSync(statePath)).url).toBe(url);
     });
 
+    test("Should not replace a live server's record", async () => {
+        const live = JSON.stringify({ url: 'http://localhost:1', pid: process.ppid, id: 'x' });
+        outputFileSync(statePath, live);
+        const httpServer = http.createServer();
+        recordDevServerState(fakeServer(httpServer), root, getMockLogger());
+
+        await listen(httpServer);
+        await close(httpServer);
+
+        expect(readFileSync(statePath)).toBe(live);
+    });
+
+    test("Should replace a dead server's record", async () => {
+        const deadPid = spawnSync(process.execPath, ['-e', '']).pid;
+        outputFileSync(
+            statePath,
+            JSON.stringify({ url: 'http://localhost:1', pid: deadPid, id: 'x' }),
+        );
+        const httpServer = http.createServer();
+        recordDevServerState(fakeServer(httpServer), root, getMockLogger());
+
+        await listen(httpServer);
+
+        expect(JSON.parse(readFileSync(statePath)).pid).toBe(process.pid);
+        await close(httpServer);
+    });
+
     test("Should leave another server's record in place on close", async () => {
         const httpServer = http.createServer();
         recordDevServerState(fakeServer(httpServer), root, getMockLogger());
         await listen(httpServer);
-        outputFileSync(statePath, '{"url":"http://localhost:1","mode":"development","id":"x"}');
+        outputFileSync(statePath, '{"url":"http://localhost:1","pid":1,"id":"x"}');
 
         await close(httpServer);
 

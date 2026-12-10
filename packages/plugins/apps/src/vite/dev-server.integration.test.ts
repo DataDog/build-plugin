@@ -458,8 +458,8 @@ describe('Dev Server Middleware — real end-to-end local execution', () => {
 
     test.each([
         {
-            description: 'an unknown export',
-            body: { file: 'runByFile.backend.ts', exportName: 'missing' },
+            description: 'an unknown export, named by absolute path as datadog-apps run does',
+            body: { file: path.join(FIXTURE_ROOT, 'runByFile.backend.ts'), exportName: 'missing' },
             statusCode: 404,
             error: '"runByFile.backend.ts" has no exported backend function "missing". Its exports: add, subtract.',
             exports: ['add', 'subtract'],
