@@ -73,7 +73,7 @@ export const syncData = withTriggers(
 -   Like any backend function, a scheduled one is only built when the app imports its `.backend.*` file. A file nothing imports isn't packaged, so its schedule doesn't run.
 -   Exactly one `scheduleTrigger` per function, with an `rruleExpression` and an optional `overlapBehavior` (`EXCLUSIVE_RUN` or `OVERLAP_ALLOWED`). Leave out `startStepNames`; Datadog sets it. `args`, when given, must be an object.
 -   The build fails when the function's bundled script is larger than 1 MiB, since it is copied into the scheduled workflow.
--   Datadog checks the rule itself. Upload rejects fields Workflow Automation schedules don't support (`BYSETPOS`, `BYSECOND`, `BYMONTH`, `BYYEARDAY`, `BYWEEKNO`, a non-default `WKST`); when the rule runs, and how often, Workflow Automation checks at release, and a rule it rejects fails that release.
+-   Datadog handles the rule exactly as in a Workflow Automation schedule trigger, which checks it at release: a rule it rejects fails that release.
 
 ### Backend functions from packages
 
