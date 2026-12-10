@@ -106,7 +106,7 @@ describe('Chatwoot canary target', () => {
         await rm(TEST_ROOT);
         const phase = createChatwootPhase(TEST_ROOT);
         const symbolsPath = getSymbolsPath(phase, TEST_ROOT, 'named-only');
-        // Only gets the chunk past the checks that run before the symbols one.
+        // The checks that run before the symbols one need an instrumented chunk.
         const chunkPath = path.resolve(TEST_ROOT, 'chunk.js');
         const chunk = getInstrumentedFunction('k3J9xQ2mZ8aB');
         await outputFile(chunkPath, chunk);
