@@ -85,20 +85,16 @@ export const getPrivacyPlugin = (
             const map = serializeInputSourceMap(rawMap);
             const result = instrument({ id, code, map }, transformOptions);
             if (result.privacyDictionarySize === 0) {
-                return {
-                    // This should be the same as the result from js-instrumentation-wasm
-                    // returning the original code only to make it explicit for debugging purposes
-                    code,
-                };
+                // Leave the module untouched. Returning `{ code }` without a map
+                // makes bundlers drop the sourcemap mappings of earlier transforms.
+                return null;
             }
             dictionaryEntryCount += result.privacyDictionarySize;
             fileCount++;
             return result;
         } catch (e) {
             log.error(`Instrumentation Error: ${e}`, { forward: true });
-            return {
-                code,
-            };
+            return null;
         }
     };
 
@@ -126,7 +122,7 @@ export const getPrivacyPlugin = (
                     .run({ id, code, map: rawMap })
                     .then((result) => {
                         if (result.unchanged) {
-                            return { code };
+                            return null;
                         }
                         dictionaryEntryCount += result.privacyDictionarySize;
                         fileCount++;
@@ -137,7 +133,7 @@ export const getPrivacyPlugin = (
                     })
                     .catch((e) => {
                         if (e instanceof WorkerTerminatedError) {
-                            return { code };
+                            return null;
                         }
                         if (e instanceof WorkerStartupError) {
                             if (!hasLoggedWorkerFallback) {
@@ -149,7 +145,7 @@ export const getPrivacyPlugin = (
                             return runInline(id, code, rawMap);
                         }
                         log.error(`Instrumentation Error: ${e}`, { forward: true });
-                        return { code };
+                        return null;
                     });
             },
         },
