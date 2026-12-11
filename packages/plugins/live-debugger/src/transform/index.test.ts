@@ -12,8 +12,8 @@ import { hashFunctionId } from './functionId';
 import { transformCode } from './index';
 import type { TransformOptions, TransformResult } from './index';
 
-// The probe call that starts the body of the function with this readable ID.
-const probeCall = (readableId: string) => `$dd_probes('${hashFunctionId(readableId)}')`;
+// The probe lookup that starts the body of the function with this readable ID.
+const probeLookup = (readableId: string) => `globalThis.$dd?.${hashFunctionId(readableId)}`;
 
 const BASE_OPTIONS: Omit<TransformOptions, 'code'> = {
     filePath: '/src/utils.ts',
@@ -62,7 +62,7 @@ describe('transformCode', () => {
 
             expect(result.instrumentedCount).toBe(1);
             expect(result.totalFunctions).toBe(1);
-            expect(result.code).toContain('$dd_probes');
+            expect(result.code).toContain('globalThis.$dd?.');
         });
 
         it('should pass pre-filter for class with no instrumentable methods', () => {
@@ -88,21 +88,40 @@ describe('transformCode', () => {
 
             expect(result.instrumentedCount).toBe(1);
             expect(result.totalFunctions).toBe(1);
-            expect(result.code).toContain('$dd_probes');
-            expect(result.code).toContain('$dd_entry');
-            expect(result.code).toContain('$dd_return');
-            expect(result.code).toContain('$dd_throw');
+            expect(result.code).toContain(probeLookup('src/utils.ts;add'));
+            expect(result.code).toContain('$dd_p0?$dd_p0(');
+            expect(result.code).toContain('$dd_p0?.$ddt($dd_e)');
             expect(result.map).toBeDefined();
         });
 
-        it('should wrap return values with comma expression', () => {
+        it('should wrap non-atomic return values with comma expression', () => {
             const result = transformCode({
                 ...BASE_OPTIONS,
                 code: 'function add(a, b) { return a + b; }',
             });
 
-            // The return arg should be wrapped: ($dd_rv0 = a + b, probe ? $dd_return(...) : $dd_rv0)
-            expect(result.code).toContain('($dd_rv0 = a + b');
+            // The return arg should be wrapped: ($dd_rv0=a + b,$dd_p0?$dd_p0($dd_rv0):$dd_rv0)
+            expect(result.code).toContain('($dd_rv0=a + b');
+        });
+
+        it('should elide $dd_rv0 for atomic return expressions', () => {
+            const result = transformCode({
+                ...BASE_OPTIONS,
+                code: 'function identity(x) { return x; }',
+            });
+
+            expect(result.code).not.toContain('$dd_rv0');
+            expect(result.code).toContain('return $dd_p0?$dd_p0(x):x;');
+        });
+
+        it('should preserve spacing when an atomic unary return has no space after return', () => {
+            const result = transformCode({
+                ...BASE_OPTIONS,
+                code: 'function invert(x) { return!x; }',
+            });
+
+            expect(validateSyntax(result.code, '/src/utils.ts')).toBeNull();
+            expect(result.code).toContain('return $dd_p0?$dd_p0(!x):!x;');
         });
 
         it('should produce valid output for semicolonless final return', () => {
@@ -113,7 +132,7 @@ describe('transformCode', () => {
 
             expect(result.instrumentedCount).toBe(1);
             expect(validateSyntax(result.code, '/src/utils.ts')).toBeNull();
-            expect(result.code).toContain('($dd_rv0 = a+b');
+            expect(result.code).toContain('($dd_rv0=a+b');
         });
 
         it('should produce valid output for semicolonless return with trailing space', () => {
@@ -124,7 +143,7 @@ describe('transformCode', () => {
 
             expect(result.instrumentedCount).toBe(1);
             expect(validateSyntax(result.code, '/src/utils.ts')).toBeNull();
-            expect(result.code).toContain('($dd_rv0 = a + b');
+            expect(result.code).toContain('($dd_rv0=a + b');
         });
 
         it('should handle return without argument', () => {
@@ -134,8 +153,8 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            // return; should have a preceding $dd_return call without a return value
-            expect(result.code).toContain('if ($dd_p0) $dd_return($dd_p0); return;');
+            // return; should call the optional-chained handle inline without extra braces
+            expect(result.code).toContain('return $dd_p0?.();');
         });
 
         it('should preserve sequence expression semantics in return statements', () => {
@@ -146,7 +165,7 @@ describe('transformCode', () => {
 
             expect(result.instrumentedCount).toBe(1);
             expect(validateSyntax(result.code, '/src/utils.ts')).toBeNull();
-            expect(result.code).toContain('return ($dd_rv0 = ((a = 2), a + 10),');
+            expect(result.code).toContain('return ($dd_rv0=((a = 2), a + 10),');
             expect(runTransformedFunction(result.code)).toBe(12);
         });
 
@@ -159,7 +178,7 @@ describe('transformCode', () => {
             expect(result.instrumentedCount).toBe(1);
             expect(validateSyntax(result.code, '/src/utils.ts')).toBeNull();
             expect(result.code).toContain(
-                'return ($dd_rv0 = (log.push(1), log.push(2), log.length),',
+                'return ($dd_rv0=(log.push(1), log.push(2), log.length),',
             );
             expect(runTransformedFunction(result.code)).toBe(2);
         });
@@ -173,9 +192,8 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain('$dd_probes');
-            expect(result.code).toContain('const $dd_rv0 = ');
-            expect(result.code).toContain('return $dd_rv0;');
+            expect(result.code).toContain(probeLookup('src/utils.ts;double'));
+            expect(result.code).toContain('return($dd_rv0=x * 2,$dd_p0?$dd_p0($dd_rv0):$dd_rv0)');
         });
 
         it('should instrument arrow block body', () => {
@@ -185,8 +203,8 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain('$dd_probes');
-            expect(result.code).toContain('($dd_rv0 = x + 1');
+            expect(result.code).toContain(probeLookup('src/utils.ts;fn'));
+            expect(result.code).toContain('($dd_rv0=x + 1');
         });
 
         it('should preserve comma operator semantics in arrow expression body', () => {
@@ -197,7 +215,9 @@ describe('transformCode', () => {
 
             expect(result.instrumentedCount).toBe(1);
             expect(validateSyntax(result.code, '/src/utils.ts')).toBeNull();
-            expect(result.code).toContain('const $dd_rv0 = (sideEffect(), value);');
+            expect(result.code).toContain(
+                'return($dd_rv0=(sideEffect(), value),$dd_p0?$dd_p0($dd_rv0):$dd_rv0)',
+            );
         });
 
         it('should instrument arrow expression body wrapped in nested parentheses', () => {
@@ -240,9 +260,9 @@ describe('transformCode', () => {
             expect(validateSyntax(result.code, '/src/utils.ts')).toBeNull();
             expect(result.code).toContain('constructor(items) {let $dd_t;');
             expect(result.code).toContain('super(items.map((x) => {');
-            expect(result.code).toContain('$dd_entry($dd_p0, $dd_t, {x})');
-            expect(result.code).toContain('$dd_return($dd_p0, $dd_rv0, void 0, void 0, $dd_t)');
-            expect(result.code).toContain('$dd_throw($dd_p0, $dd_e, void 0, $dd_t)');
+            expect(result.code).toContain('?.({x},$dd_t)');
+            expect(result.code).toContain('$dd_p0($dd_rv0,0,$dd_t)');
+            expect(result.code).toContain('$dd_p0?.$ddt($dd_e,0,$dd_t)');
             expect(result.code).not.toContain('this');
         });
 
@@ -263,7 +283,7 @@ describe('transformCode', () => {
             expect(result.instrumentedCount).toBe(1);
             expect(result.skippedUnsupportedCount).toBe(1);
             expect(validateSyntax(result.code, '/src/utils.ts')).toBeNull();
-            expect(result.code).toContain('const $dd_rv0 = ($dd_t = super(args));');
+            expect(result.code).toContain('return($dd_rv0=($dd_t=super(args)),');
             expect(result.code).not.toContain('=> ($dd_t = {');
         });
 
@@ -274,7 +294,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain('$dd_entry($dd_p0, this, {x})');
+            expect(result.code).toContain('?.({x},this)');
             expect(result.code).not.toContain('let $dd_t');
         });
 
@@ -294,54 +314,75 @@ describe('transformCode', () => {
 
             expect(result.instrumentedCount).toBe(1);
             expect(result.skippedUnsupportedCount).toBe(1);
-            expect(result.code).toContain('$dd_entry($dd_p0, this, {x})');
+            expect(result.code).toContain('?.({x},this)');
             expect(result.code).not.toContain('let $dd_t');
         });
     });
 
     describe('receiver', () => {
-        // $dd_entry and $dd_catch always get the receiver. $dd_return and $dd_throw only get it
-        // again when it's the this alias; see 'arguments and receiver at exit'.
-        const HOOK_CALL_PATTERN = /\$dd_(?:entry|catch)\(/g;
-        // The receiver follows the probe in $dd_entry and the exception in $dd_catch.
-        const RECEIVER_PATTERN =
-            /\$dd_entry\(\$dd_p\d+, ([^,)]+)|\$dd_catch\('[^']*', \$dd_e, ([^,)]+)/g;
+        // Entry `$dd?.<id>?.(args?, self?)` and catch `$dc?.<id>($dd_e, $dd_pN, args?, self?)`
+        // pass the receiver as their final argument, or omit it when top-level ESM `this` is
+        // known to be `undefined`.
+        const HOOK_CALL_PATTERN =
+            /globalThis\.\$(?:dd|dc)\?\.[A-Za-z$][A-Za-z0-9_$]{11}(?:\?\.)?\(([^)]*)\)/g;
         const getReceivers = (code: string) => {
-            const matches = code.matchAll(RECEIVER_PATTERN);
-            return Array.from(matches, (match) => match.slice(1).find(Boolean));
+            const matches = code.matchAll(HOOK_CALL_PATTERN);
+            return Array.from(matches, (match) => {
+                const isCatch = match[0].startsWith('globalThis.$dc');
+                const args: string[] = [];
+                if (match[1]) {
+                    let depth = 0;
+                    let start = 0;
+                    for (let i = 0; i < match[1].length; i++) {
+                        const ch = match[1][i];
+                        if (ch === '{') {
+                            depth++;
+                        } else if (ch === '}') {
+                            depth--;
+                        } else if (ch === ',' && depth === 0) {
+                            args.push(match[1].slice(start, i));
+                            start = i + 1;
+                        }
+                    }
+                    args.push(match[1].slice(start));
+                }
+                // Entry: (args?, self?) -> receiver is arg index 1
+                // Catch: ($dd_e, $dd_pN, args?, self?) -> receiver is arg index 3
+                const receiverIndex = isCatch ? 3 : 1;
+                return args[receiverIndex] ?? 'omitted';
+            });
         };
 
         const cases = [
             {
-                description: 'pass void 0 for an arrow at the top level of an ES module',
+                description: 'omit self for an arrow at the top level of an ES module',
                 code: 'export const double = (x) => x * 2;',
                 hasUndefinedTopLevelThis: true,
-                expected: 'void 0',
+                expected: 'omitted',
             },
             {
-                description:
-                    'pass void 0 for an arrow in an object at the top level of an ES module',
+                description: 'omit self for an arrow in an object at the top level of an ES module',
                 code: 'export const actions = { load: async ({ commit }, id) => { if (!id) return; commit(id); } };',
                 hasUndefinedTopLevelThis: true,
-                expected: 'void 0',
+                expected: 'omitted',
             },
             {
-                description: 'pass void 0 for arrows nested in a top-level arrow of an ES module',
+                description: 'omit self for arrows nested in a top-level arrow of an ES module',
                 code: 'export const add = (a) => (b) => a + b;',
                 hasUndefinedTopLevelThis: true,
-                expected: 'void 0',
+                expected: 'omitted',
             },
             {
-                description: 'pass void 0 for an arrow in the extends clause of an ES module class',
+                description: 'omit self for an arrow in the extends clause of an ES module class',
                 code: 'export class C extends mixin((x) => x * 2) {}',
                 hasUndefinedTopLevelThis: true,
-                expected: 'void 0',
+                expected: 'omitted',
             },
             {
-                description: 'pass void 0 for an arrow with a local variable named undefined',
+                description: 'omit self for an arrow with a local variable named undefined',
                 code: 'export const read = (x) => { const undefined = x; return undefined; };',
                 hasUndefinedTopLevelThis: true,
-                expected: 'void 0',
+                expected: 'omitted',
             },
             {
                 description:
@@ -560,12 +601,12 @@ describe('transformCode', () => {
                 });
 
                 const syntaxError = validateSyntax(result.code, '/src/utils.ts');
-                const probeMatches = result.code.match(/\$dd_probes\(/g);
+                const probeMatches = result.code.match(/globalThis\.\$dd\?\./g);
                 expect(syntaxError).toBeNull();
                 expect(result.instrumentedCount).toBe(expectedInstrumentedCount);
                 expect(result.totalFunctions).toBe(expectedTotalFunctions);
                 expect(probeMatches?.length).toBe(expectedInstrumentedCount);
-                expect(result.code).toContain('$dd_return');
+                expect(result.code).toContain('$dd_p0?');
                 expect(result.code).toContain('catch($dd_e)');
             },
         );
@@ -595,7 +636,7 @@ describe('transformCode', () => {
 
                 expect(result.instrumentedCount).toBe(1);
                 expect(validateSyntax(result.code, '/src/utils.ts')).toBeNull();
-                expect(result.code).toContain('$dd_return');
+                expect(result.code).toContain('$dd_p0?');
                 expect(result.code).toContain('catch($dd_e)');
             },
         );
@@ -649,7 +690,7 @@ describe('transformCode', () => {
             const code = 'function f() { const x = 1; return /* note */ (x + 1, x + 2); }';
             const result = transformCode({ ...BASE_OPTIONS, code });
 
-            expect(result.code).toContain('return ($dd_rv0 = (/* note */ (x + 1, x + 2)),');
+            expect(result.code).toContain('return ($dd_rv0=(/* note */ (x + 1, x + 2)),');
             expect(runTransformedFunction(result.code)).toBe(3);
         });
     });
@@ -714,7 +755,7 @@ describe('transformCode', () => {
                 expect(validateSyntax(result.code, '/src/utils.ts')).toBeNull();
                 expect(result.instrumentedCount).toBe(expectedInstrumentedCount);
                 expect(result.totalFunctions).toBe(expectedTotalFunctions);
-                expect(result.code).toContain('$dd_probes');
+                expect(result.code).toContain('globalThis.$dd?.');
                 expect(result.code).toContain('catch($dd_e)');
             },
         );
@@ -813,7 +854,7 @@ describe('transformCode', () => {
 
             expect(result.instrumentedCount).toBeGreaterThanOrEqual(1);
             expect(parseError(result.code, LEGACY_PLUGINS)).toBeNull();
-            expect(result.code).toContain('$dd_probes');
+            expect(result.code).toContain('globalThis.$dd?.');
             expect(result.code).toContain('catch($dd_e)');
         });
 
@@ -826,7 +867,7 @@ describe('transformCode', () => {
 
             expect(result.instrumentedCount).toBeGreaterThanOrEqual(1);
             expect(parseError(result.code, MODERN_PLUGINS)).toBeNull();
-            expect(result.code).toContain('$dd_probes');
+            expect(result.code).toContain('globalThis.$dd?.');
             expect(result.code).toContain('catch($dd_e)');
         });
 
@@ -861,7 +902,7 @@ describe('transformCode', () => {
             expect(result.skippedUnsupportedCount).toBe(1);
         });
 
-        // The probe guard reads `globalThis.$dd_probes`, which these bindings would shadow.
+        // The probe guard reads `globalThis.$dd`, which these bindings would shadow.
         const globalThisBindingCases = [
             {
                 description: 'a globalThis parameter',
@@ -904,7 +945,7 @@ describe('transformCode', () => {
 
             expect(result.instrumentedCount).toBe(1);
             expect(result.skippedUnsupportedCount).toBe(1);
-            expect(result.code).toContain(probeCall('src/utils.ts;g'));
+            expect(result.code).toContain(probeLookup('src/utils.ts;g'));
         });
 
         it('should return original code when nothing instrumented', () => {
@@ -926,16 +967,16 @@ describe('transformCode', () => {
                 code: 'function f() { return 1; }',
             });
 
-            expect(result.code).toContain('try {');
+            expect(result.code).toContain('try{');
             expect(result.code).toContain('catch($dd_e)');
-            expect(result.code).toContain('throw $dd_e;');
+            expect(result.code).toContain(',$dd_e}');
         });
     });
 
     describe('missing runtime', () => {
         const code = 'function add(a, b) { return a + b; }\nresult = add(1, 2);';
 
-        it('should run where $dd_probes is not defined', () => {
+        it('should run where $dd is not defined', () => {
             const result = transformCode({ ...BASE_OPTIONS, code });
             // A fresh global scope without the chunk bootstrap, like an iframe or a worker.
             const context: { result?: number } = {};
@@ -945,14 +986,22 @@ describe('transformCode', () => {
             expect(context.result).toBe(3);
         });
 
-        it('should call $dd_probes when it is defined', () => {
+        it('should call $dd.<id> when it is defined', () => {
             const result = transformCode({ ...BASE_OPTIONS, code });
             const functionIds: string[] = [];
             const context = {
                 result: undefined,
-                $dd_probes: (functionId: string) => {
-                    functionIds.push(functionId);
-                },
+                $dd: new global.Proxy(
+                    {},
+                    {
+                        get: (_, prop) => {
+                            if (typeof prop === 'string') {
+                                functionIds.push(prop);
+                            }
+                            return undefined;
+                        },
+                    },
+                ),
             };
 
             runInNewContext(result.code, context);
@@ -960,13 +1009,11 @@ describe('transformCode', () => {
             expect(functionIds).toEqual([hashFunctionId('src/utils.ts;add')]);
         });
 
-        it('should not add string literals other than the function ID', () => {
-            // RUM privacy would move any other string into the module's dictionary.
+        it('should not add any string literals', () => {
+            // Function IDs are valid JS identifiers, so RUM privacy needs no exclusion rules.
             const result = transformCode({ ...BASE_OPTIONS, code });
 
-            expect(collectStringLiterals(result.code)).toEqual([
-                hashFunctionId('src/utils.ts;add'),
-            ]);
+            expect(collectStringLiterals(result.code)).toEqual([]);
         });
     });
 
@@ -1011,8 +1058,8 @@ describe('transformCode', () => {
                 code: 'function f(a, b) { const c = 1; return a + b + c; }',
             });
 
-            expect(result.code).toContain('$dd_entry($dd_p0, this, {a, b})');
-            expect(result.code).toContain('$dd_return($dd_p0, $dd_rv0, {c})');
+            expect(result.code).toContain('?.({a,b},this)');
+            expect(result.code).toContain('$dd_p0($dd_rv0,{c})');
         });
 
         it('should omit local captures when there are no locals', () => {
@@ -1021,18 +1068,18 @@ describe('transformCode', () => {
                 code: 'function f(a, b) { return a + b; }',
             });
 
-            expect(result.code).toContain('$dd_entry($dd_p0, this, {a, b})');
-            expect(result.code).toContain('$dd_return($dd_p0, $dd_rv0)');
+            expect(result.code).toContain('?.({a,b},this)');
+            expect(result.code).toContain('$dd_p0($dd_rv0)');
         });
 
-        it('should pass the args again, after the locals, when a parameter is reassigned', () => {
+        it('should merge only reassigned parameters into the exit frame and throw args', () => {
             const result = transformCode({
                 ...BASE_OPTIONS,
                 code: 'function f(a, b) { const c = 1; a += c; return a + b; }',
             });
 
-            expect(result.code).toContain('$dd_return($dd_p0, $dd_rv0, {c}, {a, b})');
-            expect(result.code).toContain('$dd_throw($dd_p0, $dd_e, {a, b})');
+            expect(result.code).toContain('$dd_p0($dd_rv0,{c,a})');
+            expect(result.code).toContain('$dd_p0?.$ddt($dd_e,{a})');
         });
 
         const typeScriptTargetCases = [
@@ -1068,9 +1115,7 @@ describe('transformCode', () => {
                     code: `function f(a?: any) { ${code} return a; }`,
                 });
 
-                expect(result.code.includes('$dd_return($dd_p0, $dd_rv0, void 0, {a})')).toBe(
-                    expected,
-                );
+                expect(result.code.includes('$dd_p0(a,{a})')).toBe(expected);
             },
         );
 
@@ -1092,8 +1137,9 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            const returnMatches = result.code.match(/\$dd_rv\d+ =/g);
+            const returnMatches = result.code.match(/\$dd_p0\?\$dd_p0\(/g);
             expect(returnMatches?.length).toBe(2);
+            expect(result.code).not.toContain('$dd_rv0');
         });
 
         it('should wrap returns in switch cases', () => {
@@ -1103,7 +1149,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            const returnMatches = result.code.match(/\$dd_rv\d+ =/g);
+            const returnMatches = result.code.match(/\$dd_rv\d+=/g);
             expect(returnMatches?.length).toBe(3);
         });
 
@@ -1114,8 +1160,9 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            const returnMatches = result.code.match(/\$dd_rv\d+ =/g);
+            const returnMatches = result.code.match(/\$dd_p0\?\$dd_p0\(/g);
             expect(returnMatches?.length).toBe(2);
+            expect(result.code).not.toContain('$dd_rv0');
         });
 
         it('should wrap returns inside with statements', () => {
@@ -1125,8 +1172,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            const returnMatches = result.code.match(/\$dd_rv\d+ =/g);
-            expect(returnMatches?.length).toBe(1);
+            expect(result.code).toContain('return $dd_p0?$dd_p0(x):x;');
         });
 
         // Each `run` exits early when `skip` is true, so `f` logs `ran` only for the
@@ -1211,11 +1257,11 @@ describe('transformCode', () => {
 
             expect(result.map).toBeDefined();
             const lines = result.code.split('\n');
-            const entryLineIndex = lines.findIndex((line) => line.includes('$dd_entry($dd_p0'));
+            const entryLineIndex = lines.findIndex((line) => line.includes('globalThis.$dd?.'));
             expect(entryLineIndex).toBeGreaterThan(-1);
 
             const traceMap = new TraceMap(JSON.parse(result.map!.toString()));
-            const entryColumn = lines[entryLineIndex].indexOf('$dd_entry');
+            const entryColumn = lines[entryLineIndex].indexOf('globalThis.$dd?.');
             const original = originalPositionFor(traceMap, {
                 line: entryLineIndex + 1,
                 column: entryColumn,
@@ -1255,7 +1301,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain(probeCall('src/utils.ts;decl'));
+            expect(result.code).toContain(probeLookup('src/utils.ts;decl'));
         });
 
         it('should instrument only arrow functions', () => {
@@ -1266,7 +1312,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain(probeCall('src/utils.ts;arrow'));
+            expect(result.code).toContain(probeLookup('src/utils.ts;arrow'));
         });
 
         it('should instrument only function expressions', () => {
@@ -1277,7 +1323,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain(probeCall('src/utils.ts;expr'));
+            expect(result.code).toContain(probeLookup('src/utils.ts;expr'));
         });
 
         it('should instrument only object methods', () => {
@@ -1288,7 +1334,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain(probeCall('src/utils.ts;method'));
+            expect(result.code).toContain(probeLookup('src/utils.ts;method'));
         });
 
         it('should instrument only class methods', () => {
@@ -1299,7 +1345,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain(probeCall('src/utils.ts;Foo.classMethod'));
+            expect(result.code).toContain(probeLookup('src/utils.ts;Foo.classMethod'));
         });
 
         it('should instrument only class private methods', () => {
@@ -1310,7 +1356,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain(probeCall('src/utils.ts;Foo.#secret'));
+            expect(result.code).toContain(probeLookup('src/utils.ts;Foo.#secret'));
         });
 
         it('should instrument multiple selected types', () => {
@@ -1321,9 +1367,9 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(3);
-            expect(result.code).toContain(probeCall('src/utils.ts;decl'));
-            expect(result.code).toContain(probeCall('src/utils.ts;arrow'));
-            expect(result.code).toContain(probeCall('src/utils.ts;Foo.classMethod'));
+            expect(result.code).toContain(probeLookup('src/utils.ts;decl'));
+            expect(result.code).toContain(probeLookup('src/utils.ts;arrow'));
+            expect(result.code).toContain(probeLookup('src/utils.ts;Foo.classMethod'));
         });
 
         it('should return original code when no functions match the filter', () => {
@@ -1386,7 +1432,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain(probeCall('src/utils.ts;named'));
+            expect(result.code).toContain(probeLookup('src/utils.ts;named'));
         });
     });
 
@@ -1401,7 +1447,7 @@ describe('transformCode', () => {
 
             expect(result.instrumentedCount).toBe(0);
             expect(result.skippedByCommentCount).toBe(1);
-            expect(result.code).not.toContain('$dd_probes');
+            expect(result.code).not.toContain('globalThis.$dd');
         });
 
         it('should skip an exported const arrow function with a comment above', () => {
@@ -1436,8 +1482,8 @@ describe('transformCode', () => {
 
             expect(result.instrumentedCount).toBe(1);
             expect(result.skippedByCommentCount).toBe(1);
-            expect(result.code).toContain(probeCall('src/utils.ts;fn2'));
-            expect(result.code).not.toContain(probeCall('src/utils.ts;fn1'));
+            expect(result.code).toContain(probeLookup('src/utils.ts;fn2'));
+            expect(result.code).not.toContain(probeLookup('src/utils.ts;fn1'));
         });
 
         it('should not skip an inner function when the outer function is annotated', () => {
@@ -1455,7 +1501,7 @@ describe('transformCode', () => {
             // outer is skipped, but inner should still be instrumented
             expect(result.skippedByCommentCount).toBe(1);
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain(probeCall('src/utils.ts;outer/inner'));
+            expect(result.code).toContain(probeLookup('src/utils.ts;outer/inner'));
         });
 
         it('should skip all declarators in a multi-declarator const with a comment above', () => {
@@ -1489,7 +1535,7 @@ describe('transformCode', () => {
 
             // The comment attaches to the `const x = 42` declaration, not to fn
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain(probeCall('src/utils.ts;fn'));
+            expect(result.code).toContain(probeLookup('src/utils.ts;fn'));
         });
     });
 
@@ -1501,7 +1547,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain(probeCall('src/utils.ts;my-method'));
+            expect(result.code).toContain(probeLookup('src/utils.ts;my-method'));
             expect(validateSyntax(result.code, '/src/utils.ts')).toBeNull();
         });
 
@@ -1512,7 +1558,7 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain(probeCall('src/utils.ts;42'));
+            expect(result.code).toContain(probeLookup('src/utils.ts;42'));
             expect(validateSyntax(result.code, '/src/utils.ts')).toBeNull();
         });
 
@@ -1523,14 +1569,14 @@ describe('transformCode', () => {
             });
 
             expect(result.instrumentedCount).toBe(1);
-            expect(result.code).toContain(probeCall("src/utils.ts;it's"));
+            expect(result.code).toContain(probeLookup("src/utils.ts;it's"));
             expect(Object.values(result.readableIds)).toEqual(["src/utils.ts;it's"]);
             expect(validateSyntax(result.code, '/src/utils.ts')).toBeNull();
         });
     });
 
     describe('function IDs', () => {
-        const PROBE_ID_RX = /\$dd_probes\('([^']*)'\)/g;
+        const PROBE_ID_RX = /globalThis\.\$dd\?\.([A-Za-z$][A-Za-z0-9_$]{11})/g;
         // The readable IDs of the functions that the code's probe calls pass the hash of.
         const getProbeIds = (result: TransformResult) => {
             const matches = result.code.matchAll(PROBE_ID_RX);
@@ -1614,19 +1660,19 @@ describe('transformCode', () => {
         ];
 
         test.each(hashCases)(
-            'should hash $description into 12 characters that need no escaping',
+            'should hash $description into a 12-character valid JS identifier',
             ({ readableId }) => {
                 const functionId = hashFunctionId(readableId);
 
-                expect(functionId).toMatch(/^[\w-]{12}$/);
+                expect(functionId).toMatch(/^[A-Za-z$][A-Za-z0-9_$]{11}$/);
                 expect(hashFunctionId(readableId)).toBe(functionId);
             },
         );
 
         it('should hash the readable ID with SHA-256', () => {
-            // The first 12 characters of the base64url SHA-256 of `a.js;f`. Changing how IDs are
-            // hashed would change the ID of every function.
-            expect(hashFunctionId('a.js;f')).toBe('5Pu6jBG8WD7X');
+            // Stable 12-character identifier derived from the SHA-256 of `a.js;f`. Changing how
+            // IDs are hashed would change the ID of every function.
+            expect(hashFunctionId('a.js;f')).toBe('BuowRvFg$15W');
         });
 
         it('should give names that differ only in a lone surrogate different IDs', () => {
@@ -1694,15 +1740,8 @@ describe('transformCode', () => {
                 code: 'function getTime() { return Date.now(); }',
             });
 
-            expect(normalizeCode(result.code)).toBe(
-                normalizeCode(
-                    `function getTime() {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;getTime')};`,
-                    '  try {',
-                    '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this); return ($dd_rv0 = Date.now(), $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); ',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
-                    '}',
-                ),
+            expect(result.code).toBe(
+                `function getTime() {let $dd_p0=${probeLookup('src/utils.ts;getTime')}?.(0,this),$dd_rv0;try{ return ($dd_rv0=Date.now(),$dd_p0?$dd_p0($dd_rv0):$dd_rv0); }catch($dd_e){throw $dd_p0?.$ddt($dd_e),$dd_e}}`,
             );
         });
 
@@ -1712,15 +1751,8 @@ describe('transformCode', () => {
                 code: 'function getTime() { const now = Date.now(); return now; }',
             });
 
-            expect(normalizeCode(result.code)).toBe(
-                normalizeCode(
-                    `function getTime() {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;getTime')};`,
-                    '  try {',
-                    '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this); const now = Date.now(); return ($dd_rv0 = now, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {now}) : $dd_rv0); ',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
-                    '}',
-                ),
+            expect(result.code).toBe(
+                `function getTime() {let $dd_p0=${probeLookup('src/utils.ts;getTime')}?.(0,this);try{ const now = Date.now(); return $dd_p0?$dd_p0(now,{now}):now; }catch($dd_e){throw $dd_p0?.$ddt($dd_e),$dd_e}}`,
             );
         });
 
@@ -1730,15 +1762,21 @@ describe('transformCode', () => {
                 code: 'function add(a, b) { return a + b; }',
             });
 
-            expect(normalizeCode(result.code)).toBe(
-                normalizeCode(
-                    `function add(a, b) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;add')};`,
-                    '  try {',
-                    '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b}); return ($dd_rv0 = a + b, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); ',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
-                    '}',
-                ),
+            expect(result.code).toBe(
+                `function add(a, b) {let $dd_p0=${probeLookup('src/utils.ts;add')}?.({a,b},this),$dd_rv0;try{ return ($dd_rv0=a + b,$dd_p0?$dd_p0($dd_rv0):$dd_rv0); }catch($dd_e){throw $dd_p0?.$ddt($dd_e),$dd_e}}`,
+            );
+        });
+
+        it('should emit ES2015-compatible hooks when supportsOptionalChaining is false', () => {
+            const result = transformCode({
+                ...BASE_OPTIONS,
+                supportsOptionalChaining: false,
+                code: 'function add(a, b) { return a + b; }',
+            });
+            const id = hashFunctionId('src/utils.ts;add');
+
+            expect(result.code).toBe(
+                `function add(a, b) {let $dd_p0=globalThis.$dd&&$dd.${id},$dd_rv0;if($dd_p0)$dd_p0=$dd_p0({a,b},this);try{ return ($dd_rv0=a + b,$dd_p0?$dd_p0($dd_rv0):$dd_rv0); }catch($dd_e){throw $dd_p0&&$dd_p0.$ddt($dd_e),$dd_e}}`,
             );
         });
 
@@ -1748,20 +1786,14 @@ describe('transformCode', () => {
                 exceptionReplay: true,
                 code: 'function add(a, b) { return a + b; }',
             });
+            const id = hashFunctionId('src/utils.ts;add');
 
-            expect(normalizeCode(result.code)).toBe(
-                normalizeCode(
-                    `function add(a, b) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;add')};`,
-                    '  try {',
-                    '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b}); return ($dd_rv0 = a + b, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); ',
-                    `  } catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('${hashFunctionId('src/utils.ts;add')}', $dd_e, this, {a, b}, $dd_p0); throw $dd_e; }`,
-                    '}',
-                ),
+            expect(result.code).toBe(
+                `function add(a, b) {let $dd_p0=${probeLookup('src/utils.ts;add')}?.({a,b},this),$dd_rv0;try{ return ($dd_rv0=a + b,$dd_p0?$dd_p0($dd_rv0):$dd_rv0); }catch($dd_e){throw globalThis.$dc?.${id}($dd_e,$dd_p0,{a,b},this),$dd_e}}`,
             );
         });
 
-        it('should call the Exception Replay hook without arguments for a function without parameters', () => {
+        it('should call the Exception Replay hook with 0 placeholder for a function without parameters', () => {
             const result = transformCode({
                 ...BASE_OPTIONS,
                 exceptionReplay: true,
@@ -1769,7 +1801,7 @@ describe('transformCode', () => {
             });
 
             expect(result.code).toContain(
-                `catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('${hashFunctionId('src/utils.ts;getTime')}', $dd_e, this, void 0, $dd_p0); throw $dd_e; }`,
+                `catch($dd_e){throw globalThis.$dc?.${hashFunctionId('src/utils.ts;getTime')}($dd_e,$dd_p0,0,this),$dd_e}`,
             );
         });
 
@@ -1779,15 +1811,8 @@ describe('transformCode', () => {
                 code: 'function add(a, b) { const sum = a + b; return sum; }',
             });
 
-            expect(normalizeCode(result.code)).toBe(
-                normalizeCode(
-                    `function add(a, b) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;add')};`,
-                    '  try {',
-                    '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b}); const sum = a + b; return ($dd_rv0 = sum, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {sum}) : $dd_rv0); ',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
-                    '}',
-                ),
+            expect(result.code).toBe(
+                `function add(a, b) {let $dd_p0=${probeLookup('src/utils.ts;add')}?.({a,b},this);try{ const sum = a + b; return $dd_p0?$dd_p0(sum,{sum}):sum; }catch($dd_e){throw $dd_p0?.$ddt($dd_e),$dd_e}}`,
             );
         });
 
@@ -1797,15 +1822,8 @@ describe('transformCode', () => {
                 code: 'function f(flag) { if (flag) { return 1; } const later = 2; return later; }',
             });
 
-            expect(normalizeCode(result.code)).toBe(
-                normalizeCode(
-                    `function f(flag) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;f')};`,
-                    '  try {',
-                    '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {flag}); if (flag) { return ($dd_rv0 = 1, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); } const later = 2; return ($dd_rv0 = later, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {later}) : $dd_rv0); ',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
-                    '}',
-                ),
+            expect(result.code).toBe(
+                `function f(flag) {let $dd_p0=${probeLookup('src/utils.ts;f')}?.({flag},this);try{ if (flag) { return $dd_p0?$dd_p0(1):1; } const later = 2; return $dd_p0?$dd_p0(later,{later}):later; }catch($dd_e){throw $dd_p0?.$ddt($dd_e),$dd_e}}`,
             );
         });
 
@@ -1815,16 +1833,8 @@ describe('transformCode', () => {
                 code: 'function f() { let a = 1; if (a) { return; let a = 2; return a; } }',
             });
 
-            expect(normalizeCode(result.code)).toBe(
-                normalizeCode(
-                    `function f() {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;f')};`,
-                    '  try {',
-                    '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this); let a = 1; if (a) { if ($dd_p0) $dd_return($dd_p0); return; let a = 2; return ($dd_rv0 = a, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {a}) : $dd_rv0); } ',
-                    '    if ($dd_p0) $dd_return($dd_p0, void 0, {a});',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
-                    '}',
-                ),
+            expect(result.code).toBe(
+                `function f() {let $dd_p0=${probeLookup('src/utils.ts;f')}?.(0,this);try{ let a = 1; if (a) { return $dd_p0?.(); let a = 2; return $dd_p0?$dd_p0(a,{a}):a; } ;$dd_p0?.(void 0,{a});}catch($dd_e){throw $dd_p0?.$ddt($dd_e),$dd_e}}`,
             );
         });
 
@@ -1834,18 +1844,8 @@ describe('transformCode', () => {
                 code: 'const double = (x) => x * 2;',
             });
 
-            expect(normalizeCode(result.code)).toBe(
-                normalizeCode(
-                    'const double = (x) => {',
-                    `  let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;double')};`,
-                    '  try {',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});',
-                    '    const $dd_rv0 = x * 2;',
-                    '    if ($dd_p0) $dd_return($dd_p0, $dd_rv0);',
-                    '    return $dd_rv0;',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
-                    '};',
-                ),
+            expect(result.code).toBe(
+                `const double = (x) => {let $dd_p0=${probeLookup('src/utils.ts;double')}?.({x},this),$dd_rv0;try{return($dd_rv0=x * 2,$dd_p0?$dd_p0($dd_rv0):$dd_rv0)}catch($dd_e){throw $dd_p0?.$ddt($dd_e),$dd_e}};`,
             );
         });
 
@@ -1855,18 +1855,8 @@ describe('transformCode', () => {
                 code: 'const getObj = (x) => ({key: x});',
             });
 
-            expect(normalizeCode(result.code)).toBe(
-                normalizeCode(
-                    'const getObj = (x) => {',
-                    `  let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;getObj')};`,
-                    '  try {',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});',
-                    '    const $dd_rv0 = {key: x};',
-                    '    if ($dd_p0) $dd_return($dd_p0, $dd_rv0);',
-                    '    return $dd_rv0;',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
-                    '};',
-                ),
+            expect(result.code).toBe(
+                `const getObj = (x) => {let $dd_p0=${probeLookup('src/utils.ts;getObj')}?.({x},this),$dd_rv0;try{return($dd_rv0={key: x},$dd_p0?$dd_p0($dd_rv0):$dd_rv0)}catch($dd_e){throw $dd_p0?.$ddt($dd_e),$dd_e}};`,
             );
         });
 
@@ -1888,15 +1878,7 @@ describe('transformCode', () => {
                     'class A {}',
                     'class B extends A {',
                     '  constructor(items) {let $dd_t;',
-                    '    ($dd_t = super(items.map((x) => {',
-                    `      let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;B.constructor/<anonymous>')};`,
-                    '      try {',
-                    '        if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, $dd_t, {x});',
-                    '        const $dd_rv0 = x * 2;',
-                    '        if ($dd_p0) $dd_return($dd_p0, $dd_rv0, void 0, void 0, $dd_t);',
-                    '        return $dd_rv0;',
-                    '      } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, void 0, $dd_t); throw $dd_e; }',
-                    '    })));',
+                    `    ($dd_t = super(items.map((x) => {let $dd_p0=${probeLookup('src/utils.ts;B.constructor/<anonymous>')}?.({x},$dd_t),$dd_rv0;try{return($dd_rv0=x * 2,$dd_p0?$dd_p0($dd_rv0,0,$dd_t):$dd_rv0)}catch($dd_e){throw $dd_p0?.$ddt($dd_e,0,$dd_t),$dd_e}})));`,
                     '  }',
                     '}',
                 ),
@@ -1922,15 +1904,7 @@ describe('transformCode', () => {
                     'class A {}',
                     'class B extends A {',
                     '  constructor(args) {let $dd_t;',
-                    '    const init = () => {',
-                    `      let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;B.constructor/init')};`,
-                    '      try {',
-                    '        if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, $dd_t);',
-                    '        const $dd_rv0 = ($dd_t = super(args));',
-                    '        if ($dd_p0) $dd_return($dd_p0, $dd_rv0, void 0, void 0, $dd_t);',
-                    '        return $dd_rv0;',
-                    '      } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e, void 0, $dd_t); throw $dd_e; }',
-                    '    };',
+                    `    const init = () => {let $dd_p0=${probeLookup('src/utils.ts;B.constructor/init')}?.(0,$dd_t),$dd_rv0;try{return($dd_rv0=($dd_t=super(args)),$dd_p0?$dd_p0($dd_rv0,0,$dd_t):$dd_rv0)}catch($dd_e){throw $dd_p0?.$ddt($dd_e,0,$dd_t),$dd_e}};`,
                     '    init();',
                     '  }',
                     '}',
@@ -1944,16 +1918,8 @@ describe('transformCode', () => {
                 code: 'function log(msg) { console.log(msg); }',
             });
 
-            expect(normalizeCode(result.code)).toBe(
-                normalizeCode(
-                    `function log(msg) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;log')};`,
-                    '  try {',
-                    '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {msg}); console.log(msg); ',
-                    '    if ($dd_p0) $dd_return($dd_p0);',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
-                    '}',
-                ),
+            expect(result.code).toBe(
+                `function log(msg) {let $dd_p0=${probeLookup('src/utils.ts;log')}?.({msg},this);try{ console.log(msg); ;$dd_p0?.();}catch($dd_e){throw $dd_p0?.$ddt($dd_e),$dd_e}}`,
             );
         });
 
@@ -1963,15 +1929,8 @@ describe('transformCode', () => {
                 code: 'function abs(x) { if (x < 0) { return -x; } return x; }',
             });
 
-            expect(normalizeCode(result.code)).toBe(
-                normalizeCode(
-                    `function abs(x) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;abs')};`,
-                    '  try {',
-                    '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x}); if (x < 0) { return ($dd_rv0 = -x, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); } return ($dd_rv0 = x, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0); ',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
-                    '}',
-                ),
+            expect(result.code).toBe(
+                `function abs(x) {let $dd_p0=${probeLookup('src/utils.ts;abs')}?.({x},this);try{ if (x < 0) { return $dd_p0?$dd_p0(-x):-x; } return $dd_p0?$dd_p0(x):x; }catch($dd_e){throw $dd_p0?.$ddt($dd_e),$dd_e}}`,
             );
         });
 
@@ -1981,16 +1940,8 @@ describe('transformCode', () => {
                 code: 'function earlyExit(x) { if (!x) { return; } console.log(x); }',
             });
 
-            expect(normalizeCode(result.code)).toBe(
-                normalizeCode(
-                    `function earlyExit(x) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;earlyExit')};`,
-                    '  try {',
-                    '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x}); if (!x) { if ($dd_p0) $dd_return($dd_p0); return; } console.log(x); ',
-                    '    if ($dd_p0) $dd_return($dd_p0);',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
-                    '}',
-                ),
+            expect(result.code).toBe(
+                `function earlyExit(x) {let $dd_p0=${probeLookup('src/utils.ts;earlyExit')}?.({x},this);try{ if (!x) { return $dd_p0?.(); } console.log(x); ;$dd_p0?.();}catch($dd_e){throw $dd_p0?.$ddt($dd_e),$dd_e}}`,
             );
         });
 
@@ -2000,16 +1951,8 @@ describe('transformCode', () => {
                 code: 'function earlyExit(x) { if (!x) return; console.log(x); }',
             });
 
-            expect(normalizeCode(result.code)).toBe(
-                normalizeCode(
-                    `function earlyExit(x) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;earlyExit')};`,
-                    '  try {',
-                    '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x}); if (!x) { if ($dd_p0) $dd_return($dd_p0); return; } console.log(x); ',
-                    '    if ($dd_p0) $dd_return($dd_p0);',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
-                    '}',
-                ),
+            expect(result.code).toBe(
+                `function earlyExit(x) {let $dd_p0=${probeLookup('src/utils.ts;earlyExit')}?.({x},this);try{ if (!x) return $dd_p0?.(); console.log(x); ;$dd_p0?.();}catch($dd_e){throw $dd_p0?.$ddt($dd_e),$dd_e}}`,
             );
         });
 
@@ -2029,18 +1972,13 @@ describe('transformCode', () => {
 
             expect(normalizeCode(result.code)).toBe(
                 normalizeCode(
-                    `function sign(x) {let $dd_p0 = globalThis.$dd_probes && ${probeCall('src/utils.ts;sign')};`,
-                    '  try {',
-                    '    let $dd_rv0;',
-                    '    if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {x});',
-                    '    if (x > 0) {',
-                    '      return ($dd_rv0 = 1, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0);',
-                    '    } else {',
-                    '      return ($dd_rv0 = -1, $dd_p0 ? $dd_return($dd_p0, $dd_rv0) : $dd_rv0);',
-                    '    }',
-                    '',
-                    '  } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }',
-                    '}',
+                    `function sign(x) {let $dd_p0=${probeLookup('src/utils.ts;sign')}?.({x},this);try{`,
+                    '  if (x > 0) {',
+                    '    return $dd_p0?$dd_p0(1):1;',
+                    '  } else {',
+                    '    return $dd_p0?$dd_p0(-1):-1;',
+                    '  }',
+                    '}catch($dd_e){throw $dd_p0?.$ddt($dd_e),$dd_e}}',
                 ),
             );
         });
@@ -2052,7 +1990,6 @@ interface RuntimeGlobal {
 }
 
 interface RuntimeSandbox {
-    $dd_probes: () => undefined;
     globalThis: RuntimeGlobal;
 }
 
@@ -2060,7 +1997,6 @@ interface RuntimeSandbox {
 function runTransformedFunction(code: string): unknown {
     const runtimeGlobal: RuntimeGlobal = { result: undefined };
     const sandbox: RuntimeSandbox = {
-        $dd_probes: () => undefined,
         globalThis: runtimeGlobal,
     };
     const executableCode = `${code}\nglobalThis.result = f();`;

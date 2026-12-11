@@ -143,7 +143,7 @@ const getFirstMappedPosition = (
  * The original position of the last mapped segment of `sourceIndex` between two generated
  * positions, both included. Some tokens have no mapping: the code the transform appends after
  * an arrow function's expression body, and tokens that minifiers rewrite. The closest mapped token
- * before the `$dd_throw` or `$dd_catch` call is then the best estimate of where the function ends.
+ * before the `.$ddt` or `$dc.<id>` call is then the best estimate of where the function ends.
  */
 const getLastMappedPosition = (
     traceMap: TraceMap,
@@ -171,8 +171,8 @@ const getLastMappedPosition = (
 };
 
 /**
- * Map the scanned functions to their original positions. The transform anchors the `$dd_probes`
- * call to the body's opening brace, and the `$dd_throw` or `$dd_catch` call to its closing brace
+ * Map the scanned functions to their original positions. The transform anchors the `$dd.<id>`
+ * lookup to the body's opening brace, and the `.$ddt` or `$dc.<id>` call to its closing brace
  * when the body is a block. When a marker isn't mapped, the closest mapped token inside the function is used.
  */
 export const locateFunctions = (

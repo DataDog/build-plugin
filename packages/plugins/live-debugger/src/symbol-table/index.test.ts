@@ -69,7 +69,7 @@ describe('Live Debugger symbol table', () => {
         const namedId = 'app/src/a.js;add';
         const namedFunctionId = hashFunctionId(namedId);
         const instrumented = (functionId: string) =>
-            `function f(){let p=$dd_probes('${functionId}');try{}catch(e){$dd_throw(p,e)}}`;
+            `function f(){let p=globalThis.$dd?.${functionId}?.();try{}catch(e){throw p?.$ddt(e),e}}`;
         const code = [namedFunctionId, 'unnamed00001', 'unnamed00002', 'unnamed00001']
             .map(instrumented)
             .join('\n');

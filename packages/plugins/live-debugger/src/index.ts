@@ -26,6 +26,7 @@ import type {
     LiveDebuggerWorkerTask,
 } from './transform/instrumentFile';
 import { instrumentFile } from './transform/instrumentFile';
+import { targetSupportsOptionalChaining } from './transform/targetCompat';
 import { HAS_FUNCTION_SYNTAX, containsUnsupportedImports } from './transform';
 import type { LiveDebuggerOptions, LiveDebuggerOptionsWithDefaults } from './types';
 import { validateOptions } from './validate';
@@ -81,6 +82,8 @@ export const getLiveDebuggerPlugin = (
     };
     // Vite's dev server doesn't apply Rollup's options, and passes them to `buildStart` as given.
     let isViteBuild = false;
+    // Whether the bundler target preserves ES2020 optional chaining (`?.`) without downleveling it.
+    let supportsOptionalChaining = true;
     const symbolTable = getSymbolTablePlugin(pluginOptions, context, log, shouldInstrumentFile);
     const symbolTableHooks = symbolTable.hooks;
 
@@ -206,6 +209,7 @@ export const getLiveDebuggerPlugin = (
                     filePath: id,
                     repositoryRoot: getFunctionIdRoot(),
                     hasUndefinedTopLevelThis: getModuleContext?.(id) === 'undefined',
+                    supportsOptionalChaining,
                     inputMap: getInputSourceMap(this),
                 };
 
@@ -247,6 +251,25 @@ export const getLiveDebuggerPlugin = (
             },
         },
         ...symbolTableHooks,
+        esbuild: {
+            ...symbolTableHooks.esbuild,
+            setup(build) {
+                supportsOptionalChaining = targetSupportsOptionalChaining(
+                    build.initialOptions.target,
+                );
+                return symbolTableHooks.esbuild?.setup?.(build);
+            },
+        },
+        webpack(compiler) {
+            supportsOptionalChaining =
+                compiler.options.output?.environment?.optionalChaining !== false;
+            symbolTableHooks.webpack?.(compiler);
+        },
+        rspack(compiler) {
+            supportsOptionalChaining =
+                compiler.options.output?.environment?.optionalChaining !== false;
+            symbolTableHooks.rspack?.(compiler);
+        },
         // `buildStart` gets the input options after every plugin's `options` hook has run.
         rollup: {
             ...symbolTableHooks.rollup,
@@ -259,6 +282,7 @@ export const getLiveDebuggerPlugin = (
             ...symbolTableHooks.vite,
             configResolved(config) {
                 isViteBuild = config.command === 'build';
+                supportsOptionalChaining = targetSupportsOptionalChaining(config.build?.target);
                 return callHook(symbolTableHooks.vite?.configResolved, this, [config]);
             },
             buildStart(inputOptions) {

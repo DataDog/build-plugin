@@ -9,10 +9,11 @@ import { locateFunctions } from './locate';
 import { scanChunk } from './scan';
 
 // A minified function: `body` stands for the original code of its body.
-const CODE = `let p=$dd_probes('a.js;fn');try{body}catch(e){throw p&&$dd_throw(p,e),e}`;
-const PROBE = CODE.indexOf('$dd_probes');
+const FUNCTION_ID = 'AaBbCcDdEeF1';
+const CODE = `let p=globalThis.$dd?.${FUNCTION_ID}?.();try{body}catch(e){throw p?.$ddt(e),e}`;
+const PROBE = CODE.indexOf('globalThis.$dd');
 const BODY = CODE.indexOf('body');
-const THROW = CODE.indexOf('$dd_throw');
+const THROW = CODE.indexOf('?.$ddt');
 const CATCH = CODE.indexOf('catch');
 
 // Segments map a generated column to `[source, original line (0-based), original column]`,
@@ -86,7 +87,7 @@ describe('locateFunctions', () => {
         const [located] = locateFunctions(CODE, scan, undefined);
 
         expect(located).toEqual({
-            functionId: 'a.js;fn',
+            functionId: FUNCTION_ID,
             parentIndex: undefined,
             start: undefined,
             end: undefined,

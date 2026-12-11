@@ -16,8 +16,9 @@ import type { Plugin, RollupOptions } from 'rollup';
 import { createServer } from 'vite';
 import type { UserConfig } from 'vite';
 
-// Where a probe call's function ID starts.
-const PROBE_CALL_START = "$dd_probes('";
+// Where a probe lookup's function ID starts.
+const PROBE_CALL_START = 'globalThis.$dd?.';
+const ENTRY_CALL_MARKER = '?.({isLoadingCritical}';
 
 // Tiny rspack/webpack loader that publishes an identity source map for the
 // modules it touches. It is required because unplugin's rspack/webpack
@@ -145,12 +146,12 @@ describe('Live Debugger sourcemaps', () => {
         const functionDeclLine = lines.findIndex((line) =>
             line.includes('function getDebuggerServicesStatus(isLoadingCritical)'),
         );
-        // The function ID is a hash, so find the function's probe call after its declaration.
+        // The function ID is a hash, so find the function's probe lookup after its declaration.
         const probeDeclLine = lines.findIndex(
             (line, idx) => idx >= functionDeclLine && line.includes(PROBE_CALL_START),
         );
         const entryCallLine = lines.findIndex(
-            (line, idx) => idx >= probeDeclLine && line.includes('$dd_entry($dd_p'),
+            (line, idx) => idx >= probeDeclLine && line.includes(ENTRY_CALL_MARKER),
         );
 
         expect(probeDeclLine).toBeGreaterThan(-1);
@@ -163,7 +164,7 @@ describe('Live Debugger sourcemaps', () => {
             probeDeclColumn:
                 lines[probeDeclLine].indexOf(PROBE_CALL_START) + PROBE_CALL_START.length,
             entryCallLine,
-            entryCallColumn: lines[entryCallLine].indexOf('$dd_entry'),
+            entryCallColumn: lines[entryCallLine].indexOf(ENTRY_CALL_MARKER),
             functionDeclLine,
             functionDeclColumn: lines[functionDeclLine].indexOf('function '),
         };
@@ -343,8 +344,9 @@ describe('Live Debugger sourcemaps', () => {
             return { caseDir, entry, outDir };
         };
 
-        const VOID_ENTRY_CALL = '$dd_entry($dd_p0, void 0';
-        const WINDOW_ENTRY_CALL = '$dd_entry($dd_p0, window';
+        const OMITTED_THIS_ENTRY_CALL = /(?:\?\.|\$dd_p\d+)\(\{\s*value\s*\}\)/;
+        const WINDOW_ENTRY_CALL = /(?:\?\.|\$dd_p\d+)\(\{\s*value\s*\},\s*window\)/;
+        const THIS_ENTRY_CALL = /(?:\?\.|\$dd_p\d+)\(\{\s*value\s*\},\s*this\)/;
         const setContextPlugin: Plugin = {
             name: 'set-context',
             options: (inputOptions) => ({ ...inputOptions, context: 'window' }),
@@ -382,14 +384,14 @@ describe('Live Debugger sourcemaps', () => {
             name: string;
             overrides: RollupOptions;
             laterPlugins: Plugin[];
-            expectedEntryCall: string;
+            expectedEntryCall: RegExp;
         }> = [
             {
-                description: 'pass void 0 without warnings by default',
+                description: 'omit this without warnings by default',
                 name: 'rollup-top-level-this',
                 overrides: {},
                 laterPlugins: [],
-                expectedEntryCall: VOID_ENTRY_CALL,
+                expectedEntryCall: OMITTED_THIS_ENTRY_CALL,
             },
             {
                 description: 'keep the this the context option gives',
@@ -419,7 +421,7 @@ describe('Live Debugger sourcemaps', () => {
                 );
 
                 expect(errors).toEqual([]);
-                expect(bundle).toContain(expectedEntryCall);
+                expect(bundle).toMatch(expectedEntryCall);
                 expect(warningCodes).toEqual([]);
             },
         );
@@ -442,17 +444,17 @@ describe('Live Debugger sourcemaps', () => {
             );
 
             expect(errors).toEqual([]);
-            expect(bundle).toContain(WINDOW_ENTRY_CALL);
-            expect(bundle).toContain(VOID_ENTRY_CALL);
+            expect(bundle).toMatch(WINDOW_ENTRY_CALL);
+            expect(bundle).toMatch(OMITTED_THIS_ENTRY_CALL);
             expect(warningCodes).toEqual([]);
         });
 
         const viteCases = [
             {
-                description: 'pass void 0 without warnings by default',
+                description: 'omit this without warnings by default',
                 name: 'vite-top-level-this',
                 context: undefined,
-                expectedEntryCall: VOID_ENTRY_CALL,
+                expectedEntryCall: OMITTED_THIS_ENTRY_CALL,
             },
             {
                 description: 'keep the this the context option gives',
@@ -493,7 +495,7 @@ describe('Live Debugger sourcemaps', () => {
                 const bundle = readFileSync(bundlePath);
 
                 expect(errors).toEqual([]);
-                expect(bundle).toContain(expectedEntryCall);
+                expect(bundle).toMatch(expectedEntryCall);
                 expect(warningCodes).toEqual([]);
             },
         );
@@ -539,7 +541,7 @@ describe('Live Debugger sourcemaps', () => {
                 expect(errors).toEqual([]);
                 expect(buildModuleContextIds).toContain(entry);
                 expect(moduleContextIds).toEqual([]);
-                expect(result?.code).toContain('$dd_entry($dd_p0, this');
+                expect(result?.code).toMatch(THIS_ENTRY_CALL);
             } finally {
                 await server.close();
             }

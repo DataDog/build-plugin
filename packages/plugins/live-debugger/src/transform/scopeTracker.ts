@@ -89,33 +89,36 @@ function isAssignedThroughTypeScriptWrapper(
 }
 
 /**
- * Whether a function assigns one of the parameters it captures after its entry, so its exit hooks
- * need the parameters again instead of the ones the entry hook got. Assignments count wherever
+ * Return the subset of captured parameters that a function may assign after its entry, so its exit
+ * hooks only re-capture parameters whose values could have changed. Assignments count wherever
  * they are, including in nested functions and through TypeScript expressions such as
  * `value! = 1`. The transform checks for `arguments` and `eval` separately.
  */
-export function assignsParameters(
+export function getReassignedParameterNames(
     functionPath: BabelPath<t.Function>,
     parameterNames: string[],
     typesModule: BabelTypesModule,
-): boolean {
+): string[] {
     if (parameterNames.length === 0) {
-        return false;
+        return [];
     }
 
+    const reassigned: string[] = [];
     for (const name of parameterNames) {
         const binding = functionPath.scope.getOwnBinding(name);
         if (!binding || binding.constantViolations.length > 0) {
-            return true;
+            reassigned.push(name);
+            continue;
         }
         for (const referencePath of binding.referencePaths) {
             if (isAssignedThroughTypeScriptWrapper(referencePath, typesModule)) {
-                return true;
+                reassigned.push(name);
+                break;
             }
         }
     }
 
-    return false;
+    return reassigned;
 }
 
 export interface LocalVariableTemporalDeadZone {

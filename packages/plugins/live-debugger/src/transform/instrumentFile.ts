@@ -24,6 +24,7 @@ export interface LiveDebuggerWorkerTask {
     filePath: string;
     repositoryRoot: string;
     hasUndefinedTopLevelThis: boolean;
+    supportsOptionalChaining: boolean;
     inputMap?: SourceMapInput;
 }
 
@@ -70,6 +71,7 @@ export function instrumentFile(
         decorators: options.decorators,
         exceptionReplay: options.exceptionReplay,
         hasUndefinedTopLevelThis: task.hasUndefinedTopLevelThis,
+        supportsOptionalChaining: task.supportsOptionalChaining,
     });
 
     if (result.instrumentedCount === 0) {

@@ -88,10 +88,7 @@ describe('Live Debugger canary assertions', () => {
         const plainPath = path.resolve(TEST_ROOT, 'plain.js');
         const instrumentedPath = path.resolve(TEST_ROOT, 'instrumented.js');
         await outputFile(plainPath, 'function plain() {}');
-        await outputFile(
-            instrumentedPath,
-            'globalThis.$dd_probes = globalThis.$dd_probes || (() => []);',
-        );
+        await outputFile(instrumentedPath, 'let $dd_p0 = globalThis.$dd?.AaBbCcDdEeF1?.(0, this);');
 
         await expect(assertLiveDebuggerArtifacts([plainPath], 'named-only')).rejects.toThrow(
             'does not contain the Live Debugger runtime marker',

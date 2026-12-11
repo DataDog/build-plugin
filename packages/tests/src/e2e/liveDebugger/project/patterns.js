@@ -22,7 +22,7 @@ export const double = (x) => x * 2;
 // 4. Arrow with parenthesized expression body (object literal — paren stripping).
 export const getObj = (x) => ({ key: x });
 
-// 5. Function with no return statement — trailing $dd_return(undefined).
+// 5. Function with no return statement — trailing handle call.
 export function sideEffect(target, msg) {
     target.push(msg);
 }
@@ -35,7 +35,7 @@ export function abs(x) {
     return x;
 }
 
-// 7. Bare return — `return;` prefixed with $dd_return(undefined) + trailing exit.
+// 7. Bare return — `return;` rewritten to `return $dd_p0?.();` + trailing exit.
 export function earlyExit(x) {
     if (!x) {
         return;

@@ -19,16 +19,20 @@ const BASE_OPTIONS: Omit<TransformOptions, 'code'> = {
 };
 
 /**
- * Opaque per-invocation handle returned by `$dd_entry`.
+ * Callable per-invocation handle returned by `$dd.<functionId>(args?, self?)`.
  *
- * The generated code never inspects it, so the shape here only needs to be
- * identifiable: the tests assert that the exact object handed back by
- * `$dd_entry` is the one every exit hook receives.
+ * Calling `handle(value?, frame?, self?)` records a return and returns `value`.
+ * Calling `handle.$ddt(error, args?, self?)` records an uncaught throw.
  */
-interface InvocationHandle {
+type InvocationHandle = ((
+    value?: unknown,
+    frame?: Record<string, unknown> | 0,
+    self?: unknown,
+) => unknown) & {
     id: number;
     enteredWith: Record<string, unknown> | undefined;
-}
+    $ddt: (error: unknown, args?: Record<string, unknown> | 0, self?: unknown) => void;
+};
 
 interface EntryRecord {
     handle: InvocationHandle;
@@ -40,7 +44,7 @@ interface ExitRecord {
     kind: 'return' | 'throw';
     handle: InvocationHandle | undefined;
     value: unknown;
-    // Only passed when they may differ from the entry's.
+    // Partitioned from the combined exit `frame` (only reassigned parameters are passed).
     args: Record<string, unknown> | undefined;
     self: unknown;
     locals: Record<string, unknown> | undefined;
@@ -51,38 +55,22 @@ interface ProbeRuntime {
     exits: ExitRecord[];
 }
 
-type EntryHook = (
-    probes: unknown,
-    self: unknown,
-    args?: Record<string, unknown>,
-) => InvocationHandle | undefined;
-
 interface RuntimeHooks {
-    $dd_probes: (functionId: string) => unknown;
-    $dd_entry: EntryHook;
-    $dd_return: (
-        handle: unknown,
-        value?: unknown,
-        locals?: Record<string, unknown>,
-        args?: Record<string, unknown>,
-        self?: unknown,
-    ) => unknown;
-    $dd_throw: (
-        handle: unknown,
-        error: unknown,
-        args?: Record<string, unknown>,
-        self?: unknown,
-    ) => void;
+    $dd: Record<
+        string,
+        (args?: Record<string, unknown> | 0, self?: unknown) => InvocationHandle | undefined
+    >;
 }
 
 /**
- * Stand-in for the Browser Debugger SDK implementing the Option A contract:
- * `$dd_probes` looks probes up, `$dd_entry` exchanges them for a handle that
- * identifies one invocation, and the exit hooks are given that handle back.
+ * Stand-in for the Browser Debugger SDK implementing the compact callable-handle contract:
+ * `globalThis.$dd.<id>(args?, self?)` returns a callable handle identifying one invocation,
+ * calling the handle reports a return with a combined `frame` (locals + reassigned params),
+ * and `handle.$ddt(...)` reports a throw.
  *
  * `producesHandle: false` models an invocation where every probe was skipped
- * (sampling, entry condition, lifetime budget). `$dd_entry` then returns
- * undefined and the generated guards must skip the exit hooks entirely.
+ * (sampling, entry condition, lifetime budget). Entry then returns undefined
+ * and the generated guards must skip the exit hooks entirely.
  */
 const createProbeRuntime = (
     producesHandle: boolean,
@@ -90,43 +78,97 @@ const createProbeRuntime = (
     const runtime: ProbeRuntime = { entries: [], exits: [] };
     let nextHandleId = 0;
 
-    const hooks: RuntimeHooks = {
-        $dd_probes: () => ['probe'],
-        $dd_entry: (probes, self, args) => {
-            if (!producesHandle) {
-                return undefined;
+    const partitionFrame = (
+        entryArgs: Record<string, unknown> | undefined,
+        frame: Record<string, unknown> | 0 | undefined,
+    ): {
+        args: Record<string, unknown> | undefined;
+        locals: Record<string, unknown> | undefined;
+    } => {
+        if (!frame || typeof frame !== 'object') {
+            return { args: undefined, locals: undefined };
+        }
+        let reassignedArgs: Record<string, unknown> | undefined;
+        let locals: Record<string, unknown> | undefined;
+        for (const key of Object.keys(frame)) {
+            if (entryArgs && Object.prototype.hasOwnProperty.call(entryArgs, key)) {
+                reassignedArgs ??= {};
+                reassignedArgs[key] = frame[key];
+            } else {
+                locals ??= {};
+                locals[key] = frame[key];
             }
-            const handle: InvocationHandle = { id: nextHandleId, enteredWith: args };
-            nextHandleId += 1;
-            runtime.entries.push({ handle, self, args });
-            return handle;
-        },
-        $dd_return: (handle, value, locals, args, self) => {
-            const record: ExitRecord = {
-                kind: 'return',
-                handle: handle as InvocationHandle | undefined,
-                value,
-                args,
-                self,
-                locals,
-            };
-            runtime.exits.push(record);
-            return value;
-        },
-        $dd_throw: (handle, error, args, self) => {
-            const record: ExitRecord = {
-                kind: 'throw',
-                handle: handle as InvocationHandle | undefined,
-                value: error,
-                args,
-                self,
-                locals: undefined,
-            };
-            runtime.exits.push(record);
-        },
+        }
+        return {
+            args: reassignedArgs ? { ...entryArgs, ...reassignedArgs } : undefined,
+            locals,
+        };
     };
 
-    return { runtime, hooks };
+    const $dd = new global.Proxy<RuntimeHooks['$dd']>(
+        {},
+        {
+            get: (_, prop) => {
+                if (typeof prop !== 'string') {
+                    return undefined;
+                }
+                return (rawArgs?: Record<string, unknown> | 0, self?: unknown) => {
+                    if (!producesHandle) {
+                        return undefined;
+                    }
+                    const entryArgs = rawArgs && typeof rawArgs === 'object' ? rawArgs : undefined;
+                    const id = nextHandleId;
+                    nextHandleId += 1;
+
+                    const handle: InvocationHandle = Object.assign(
+                        (
+                            value?: unknown,
+                            frame?: Record<string, unknown> | 0,
+                            exitSelf?: unknown,
+                        ) => {
+                            const { args, locals } = partitionFrame(entryArgs, frame);
+                            runtime.exits.push({
+                                kind: 'return',
+                                handle,
+                                value,
+                                args,
+                                self: exitSelf,
+                                locals,
+                            });
+                            return value;
+                        },
+                        {
+                            id,
+                            enteredWith: entryArgs,
+                            $ddt: (
+                                error: unknown,
+                                rawThrowArgs?: Record<string, unknown> | 0,
+                                exitSelf?: unknown,
+                            ) => {
+                                const throwArgs =
+                                    rawThrowArgs && typeof rawThrowArgs === 'object'
+                                        ? { ...entryArgs, ...rawThrowArgs }
+                                        : undefined;
+                                runtime.exits.push({
+                                    kind: 'throw',
+                                    handle,
+                                    value: error,
+                                    args: throwArgs,
+                                    self: exitSelf,
+                                    locals: undefined,
+                                });
+                            },
+                        },
+                    );
+
+                    runtime.entries.push({ handle, self, args: entryArgs });
+                    return handle;
+                };
+            },
+        },
+    );
+
+    return { runtime, hooks: { $dd } };
 };
 
 interface RunResult {
@@ -146,8 +188,9 @@ const runInstrumented = (
     script: string,
     producesHandle: boolean,
     helpers: Record<string, unknown> = {},
+    supportsOptionalChaining = true,
 ): RunResult => {
-    const transformed = transformCode({ ...BASE_OPTIONS, code });
+    const transformed = transformCode({ ...BASE_OPTIONS, supportsOptionalChaining, code });
     const { runtime, hooks } = createProbeRuntime(producesHandle);
     const output: Record<string, unknown> = {};
     const sandbox = { ...hooks, ...helpers, out: output };
@@ -228,7 +271,7 @@ describe('invocation handle forwarding', () => {
             const exit = runtime.exits[0];
 
             expect(exit.kind).toBe('return');
-            // The exact object `$dd_entry` returned must reach the exit hook.
+            // The exact handle `$dd.<id>` returned must report the exit.
             expect(exit.handle).toBe(entry.handle);
             expect(exit.value).toEqual(testCase.expectedValue);
             expect(output.result).toEqual(testCase.expectedValue);
@@ -251,9 +294,9 @@ describe('invocation handle forwarding', () => {
             expect(output.result).toBe('boom');
         });
 
-        it('should pass the error and a parameter named e to $dd_throw separately', () => {
+        it('should pass the error and a parameter named e to $ddt separately', () => {
             // A generated catch binding named `e` would shadow the parameter in the
-            // arguments object passed to `$dd_throw`, which gets them because `e` is reassigned.
+            // arguments object passed to `$ddt`, which gets them because `e` is reassigned.
             const code = "function f(e) { e += 1; throw new Error('boom'); }";
             const script = 'try { f(1); } catch (caught) { out.result = caught; }';
             const { runtime, output } = runInstrumented(code, script, true);
@@ -266,9 +309,32 @@ describe('invocation handle forwarding', () => {
             expect(exit.args).toEqual({ e: 2 });
             const thrownText = String(exit.value);
             expect(thrownText).toBe('Error: boom');
-            // The caller receives the same error object `$dd_throw` was given.
+            // The caller receives the same error object `$ddt` was given.
             expect(output.result).toBe(exit.value);
         });
+
+        test.each([true, false])(
+            'should execute correctly when supportsOptionalChaining is %s (including shadowed $dd)',
+            (supportsOptionalChaining) => {
+                const code =
+                    'function f(a) { const $dd = 99; if (!a) return; return !a ? 0 : a + $dd; }';
+                const script = 'out.a = f(1); out.b = f(0);';
+                const { runtime, output } = runInstrumented(
+                    code,
+                    script,
+                    true,
+                    {},
+                    supportsOptionalChaining,
+                );
+
+                expect(output.a).toBe(100);
+                expect(output.b).toBeUndefined();
+                expect(runtime.entries).toHaveLength(2);
+                expect(runtime.exits).toHaveLength(2);
+                expect(runtime.exits[0].value).toBe(100);
+                expect(runtime.exits[1].value).toBeUndefined();
+            },
+        );
 
         test.each(allCases)(
             'should skip the exit hooks and preserve the result through $description when no probe produced an entry',
@@ -488,7 +554,7 @@ describe('invocation handle forwarding', () => {
                 expected: { kind: 'return', args: undefined, locals: undefined },
             },
             {
-                description: 'pass the arguments again to $dd_throw when a parameter is reassigned',
+                description: 'pass the arguments again to $ddt when a parameter is reassigned',
                 code: "function f(a) { a = 'changed'; throw new Error(a); }",
                 script: 'try { f(1); } catch (error) { out.result = error.message; }',
                 expected: { kind: 'throw', args: { a: 'changed' }, locals: undefined },

@@ -6,83 +6,76 @@ import { readChunkDebugId, scanChunk } from './scan';
 
 const DEBUG_ID = '0f5e4a5c-3b1d-4c8e-9a7f-1b2c3d4e5f60';
 
+const ID_ONE = 'AaBbCcDdEeF1';
+const ID_TWO = 'BbCcDdEeFfG2';
+const ID_THREE = 'CcDdEeFfGgH3';
+const ID_OUTER = 'OuterFnId001';
+const ID_INNER = 'InnerFnId002';
+const ID_SIBLING = 'SiblngFnId03';
+const ID_OTHER = 'OtherFnId004';
+
 describe('scanChunk', () => {
     const cases = [
         {
-            description: 'read single, double and backtick quoted function IDs',
-            code: `$dd_probes('a.js;one');$dd_throw(p);$dd_probes("a.js;two");$dd_throw(p);$dd_probes(\`a.js;three\`);$dd_throw(p);`,
+            description: 'read ES2020 optional-chaining and ES2015 member markers',
+            code:
+                `let p=globalThis.$dd?.${ID_ONE}?.();try{}catch(e){throw p?.$ddt(e),e}` +
+                `let q=globalThis.$dd&&$dd.${ID_TWO};try{}catch(e){throw q&&q.$ddt(e),e}` +
+                `let r=globalThis.$dd&&globalThis.$dd.${ID_THREE};try{}catch(e){throw r&&r.$ddt(e),e}`,
             expected: {
-                functionIds: ['a.js;one', 'a.js;two', 'a.js;three'],
+                functionIds: [ID_ONE, ID_TWO, ID_THREE],
                 parentIndexes: [undefined, undefined, undefined],
                 paired: true,
             },
         },
         {
-            description: 'decode escape sequences',
-            code: String.raw`$dd_probes('a.js;it\'s');$dd_throw(p);$dd_probes("a.js;\x41\u0042\u{43}\\");$dd_throw(p);`,
-            expected: {
-                functionIds: ["a.js;it's", 'a.js;ABC\\'],
-                parentIndexes: [undefined, undefined],
-                paired: true,
-            },
-        },
-        {
             description: 'nest functions like brackets',
-            code: `function a(){let p=$dd_probes('a.js;outer');try{const b=()=>{let q=$dd_probes('a.js;inner');try{}catch(e){$dd_throw(q,e)}};}catch(e){$dd_throw(p,e)}}function c(){let r=$dd_probes('a.js;sibling');try{}catch(e){$dd_throw(r,e)}}`,
+            code: `function a(){let p=globalThis.$dd?.${ID_OUTER}?.();try{const b=()=>{let q=globalThis.$dd?.${ID_INNER}?.();try{}catch(e){throw q?.$ddt(e),e}};}catch(e){throw p?.$ddt(e),e}}function c(){let r=globalThis.$dd?.${ID_SIBLING}?.();try{}catch(e){throw r?.$ddt(e),e}}`,
             expected: {
-                functionIds: ['a.js;outer', 'a.js;inner', 'a.js;sibling'],
+                functionIds: [ID_OUTER, ID_INNER, ID_SIBLING],
                 parentIndexes: [undefined, 0, undefined],
                 paired: true,
             },
         },
         {
             description: 'close functions built with Exception Replay on their catch hook',
-            code: `let p=$dd_probes('a.js;outer');try{const b=()=>{let q=$dd_probes('a.js;inner');try{}catch(e){throw globalThis.$dd_catch&&$dd_catch('a.js;inner',e,this,{a},q),e}};}catch(e){throw globalThis.$dd_catch&&$dd_catch('a.js;outer',e,this,void 0,p),e}`,
+            code: `let p=globalThis.$dd?.${ID_OUTER}?.();try{const b=()=>{let q=globalThis.$dd&&$dd.${ID_INNER};try{}catch(e){throw globalThis.$dc&&$dc.${ID_INNER}(e,q,{a},this),e}};}catch(e){throw globalThis.$dc?.${ID_OUTER}(e,p,0,this),e}`,
             expected: {
-                functionIds: ['a.js;outer', 'a.js;inner'],
+                functionIds: [ID_OUTER, ID_INNER],
                 parentIndexes: [undefined, 0],
                 paired: true,
             },
         },
         {
-            description: 'ignore catch hook markers in strings',
-            code: `let p=$dd_probes('a.js;one');try{return "$dd_catch(";}catch(e){$dd_throw(p,e)}`,
+            description: 'ignore catch hook markers for other IDs or non-IDs in strings',
+            code: `let p=globalThis.$dd?.${ID_ONE}?.();try{return "$dc.${ID_OTHER}(";}catch(e){throw p?.$ddt(e),e}`,
             expected: {
-                functionIds: ['a.js;one'],
-                parentIndexes: [undefined],
-                paired: true,
-            },
-        },
-        {
-            description: 'match catch hooks that write the function ID differently',
-            code: String.raw`let p=$dd_probes('a.js;it\'s\u0042');try{}catch(e){$dd_catch("a.js;it's\x42",e,this,void 0,p)}`,
-            expected: {
-                functionIds: ["a.js;it'sB"],
+                functionIds: [ID_ONE],
                 parentIndexes: [undefined],
                 paired: true,
             },
         },
         {
             description: 'only close a function on its own catch hook',
-            code: `let p=$dd_probes('a.js;one');try{}catch(e){$dd_catch('a.js;other',e,this,void 0,p);$dd_catch('a.js;one',e,this,void 0,p)}`,
+            code: `let p=globalThis.$dd?.${ID_ONE}?.();try{}catch(e){globalThis.$dc?.${ID_OTHER}(e,p);throw globalThis.$dc?.${ID_ONE}(e,p),e}`,
             expected: {
-                functionIds: ['a.js;one'],
+                functionIds: [ID_ONE],
                 parentIndexes: [undefined],
                 paired: true,
             },
         },
         {
-            description: 'accept whitespace around the argument',
-            code: `$dd_probes ( 'a.js;spaced' ) ;$dd_throw (p);`,
+            description: 'accept whitespace around the property access',
+            code: `globalThis . $dd ?. ${ID_ONE} ; p ?. $ddt ( e );`,
             expected: {
-                functionIds: ['a.js;spaced'],
+                functionIds: [ID_ONE],
                 parentIndexes: [undefined],
                 paired: true,
             },
         },
         {
-            description: 'ignore member calls, declarations and non-constant arguments',
-            code: `obj.$dd_probes('a.js;member');function $dd_throw(a){}x$dd_probes('a.js;prefixed');$dd_probes(id);$dd_probes(\`a.js;\${name}\`);$dd_probes('a.js;' + name);`,
+            description: 'ignore member accesses on other receivers, wrong lengths, and non-calls',
+            code: `obj.$dd.${ID_ONE};x$dd.${ID_ONE};globalThis.$dd.shortId;globalThis.$dd.${ID_ONE}Extra;globalThis.$dd._underscored;function $ddt(a){}`,
             expected: {
                 functionIds: [],
                 parentIndexes: [],
@@ -91,18 +84,18 @@ describe('scanChunk', () => {
         },
         {
             description: 'report a closing marker without an opening one',
-            code: `$dd_throw(p);$dd_probes('a.js;one');$dd_throw(p);`,
+            code: `p?.$ddt(e);globalThis.$dd?.${ID_ONE}?.();p?.$ddt(e);`,
             expected: {
-                functionIds: ['a.js;one'],
+                functionIds: [ID_ONE],
                 parentIndexes: [undefined],
                 paired: false,
             },
         },
         {
             description: 'report an opening marker without a closing one',
-            code: `$dd_probes('a.js;one');`,
+            code: `globalThis.$dd?.${ID_ONE}?.();`,
             expected: {
-                functionIds: ['a.js;one'],
+                functionIds: [ID_ONE],
                 parentIndexes: [undefined],
                 paired: false,
             },
@@ -120,11 +113,11 @@ describe('scanChunk', () => {
     });
 
     test('Should record the offsets of both markers.', () => {
-        const code = `let p=$dd_probes('a.js;one');try{}catch(e){$dd_throw(p,e)}`;
+        const code = `let p=globalThis.$dd?.${ID_ONE}?.();try{}catch(e){throw p?.$ddt(e),e}`;
         const [scanned] = scanChunk(code).functions;
 
-        expect(scanned.probeOffset).toBe(code.indexOf('$dd_probes'));
-        expect(scanned.endOffset).toBe(code.indexOf('$dd_throw'));
+        expect(scanned.probeOffset).toBe(code.indexOf('globalThis.$dd'));
+        expect(scanned.endOffset).toBe(code.indexOf('?.$ddt'));
     });
 });
 

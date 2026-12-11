@@ -112,13 +112,12 @@ After each production build, the plugin [uploads symbols](#symbol-upload) to Dat
 The Live Debugger plugin automatically instruments all JavaScript functions in your application at build time. It adds lightweight checks that can be activated at runtime without rebuilding your code.
 
 Each instrumented function gets:
-- A short function ID, which stays the same across builds until the function is renamed or moved
-- A `$dd_probes()` call that returns active probes for that function (or `undefined` if none)
-- Entry point tracking with parameter capture via `$dd_entry()`, which returns a handle identifying the current invocation
-- Return value tracking with local variable capture via `$dd_return()`
-- Exception tracking via `$dd_throw()`, or via `$dd_catch()` when [`exceptionReplay`](#livedebuggerexceptionreplay) is enabled
+- A short identifier function ID, which stays the same across builds until the function is renamed or moved
+- An entry probe lookup and parameter capture via `globalThis.$dd?.<id>?.(...)`, which returns a callable invocation handle (or `undefined` if no probes trigger)
+- Return value tracking with local variable capture via calling that handle (`$dd_p0(...)`)
+- Exception tracking via `$dd_p0?.$ddt(...)`, or via `globalThis.$dc?.<id>(...)` when [`exceptionReplay`](#livedebuggerexceptionreplay) is enabled
 
-The instrumentation checks for active probes via `$dd_probes(functionId)`. When no probes are active, it returns `undefined` and skips the remaining hooks. When probes exist but none trigger an entry (due to sampling, conditions, or budgets), `$dd_entry()` returns `undefined` and skips the exit hooks too. See [Invocation handles](#invocation-handles).
+When no probes are active anywhere, `globalThis.$dd` is `undefined`, so the lookup short-circuits immediately with no allocation. When probes exist for a function but none trigger an entry (due to sampling, conditions, or budgets), the entry call returns `undefined` and skips the exit hooks too. On build targets that don't preserve ES2020 optional chaining, the plugin automatically emits an ES2015-compatible `&&` fallback. See [Invocation handles](#invocation-handles).
 
 **Example transformation:**
 
@@ -131,17 +130,15 @@ function add(a, b) {
 
 // After
 function add(a, b) {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('m1pJX-uI2AIf');
+    let $dd_p0 = globalThis.$dd?.xaJfrIYCfKs0?.({a, b}, this);
     try {
-        let $dd_rv0;
-        if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, this, {a, b});
         const sum = a + b;
-        return ($dd_rv0 = sum, $dd_p0 ? $dd_return($dd_p0, $dd_rv0, {sum}) : $dd_rv0);
-    } catch($dd_e) { if ($dd_p0) $dd_throw($dd_p0, $dd_e); throw $dd_e; }
+        return $dd_p0 ? $dd_p0(sum, {sum}) : sum;
+    } catch ($dd_e) { throw $dd_p0?.$ddt($dd_e), $dd_e; }
 }
 ```
 
-`'m1pJX-uI2AIf'` is the ID of `add` in `src/utils.js`. See [Function IDs](./EXAMPLES.md#function-ids).
+`xaJfrIYCfKs0` is the ID of `add` in `src/utils.js`. See [Function IDs](./EXAMPLES.md#function-ids).
 
 This is the most common shape. The transform also handles arrow functions, void and bare returns, multiple returns, local-variable capture, object-literal arrow bodies, derived class constructors (`this` aliasing), anonymous functions, and more. See [**Transformation examples**](./EXAMPLES.md) for the full before/after catalog.
 
@@ -335,10 +332,10 @@ liveDebugger: {
 
 > default: `false`
 
-When `true`, every instrumented function also reports the exceptions that leave it, whether or not a probe is active, so the Browser Debugger SDK can capture the arguments of each frame an error passes through (Exception Replay). The catch block of each instrumented function calls `$dd_catch` instead of `$dd_throw`, with the function's ID and arguments, and with the invocation handle, so active probes get the exception too:
+When `true`, every instrumented function also reports the exceptions that leave it, whether or not a probe is active, so the Browser Debugger SDK can capture the arguments of each frame an error passes through (Exception Replay). The catch block of each instrumented function calls `globalThis.$dc?.<id>` instead of `$dd_p0?.$ddt`, with the error, invocation handle, arguments, and receiver, so active probes get the exception too:
 
 ```javascript
-catch($dd_e) { if (globalThis.$dd_catch) $dd_catch('m1pJX-uI2AIf', $dd_e, this, {a, b}, $dd_p0); throw $dd_e; }
+catch ($dd_e) { throw globalThis.$dc?.xaJfrIYCfKs0($dd_e, $dd_p0, {a, b}, this), $dd_e; }
 ```
 
 The call only runs when an exception leaves the function, so it adds no measurable cost to calls that don't throw. It repeats each function's ID and arguments, which grows the uncompressed output but compresses well. See [Bundle size impact](#bundle-size-impact), and the [Exception Replay examples](./EXAMPLES.md#exception-replay).
@@ -388,17 +385,17 @@ If a chunk no longer fits, raise the limit, or instrument less of your code with
 
 ## Runtime requirements
 
-The instrumented code calls four global functions at runtime: `$dd_probes`, `$dd_entry`, `$dd_return`, and `$dd_throw`, or `$dd_catch` instead of `$dd_throw` when [`exceptionReplay`](#livedebuggerexceptionreplay) is enabled. These are provided by the **Datadog Browser Debugger SDK** (`@datadog/browser-debugger`).
+The instrumented code reads two runtime globals provided by the **Datadog Browser Debugger SDK** (`@datadog/browser-debugger`): `$dd` (an object mapping active function IDs to entry factories, or `undefined` when no probes are active) and `$dc` (a Proxy used for exception reporting when [`exceptionReplay`](#livedebuggerexceptionreplay) is enabled).
 
 ### Safe fallback when the SDK is absent
 
-Every instrumented function only calls `$dd_probes` when it is defined:
+Every instrumented function guards its `$dd` lookup on `globalThis.$dd`:
 
 ```javascript
-let $dd_p0 = globalThis.$dd_probes && $dd_probes('m1pJX-uI2AIf');
+let $dd_p0 = globalThis.$dd?.xaJfrIYCfKs0?.({a, b}, this);
 ```
 
-This ensures that instrumented code never crashes, even if the SDK has not been loaded. Without the SDK, `$dd_p0` is falsy, which causes all `$dd_entry`, `$dd_return`, and `$dd_throw` calls to be skipped (they are guarded by `if (probe)` checks). The `$dd_catch` call has its own `globalThis.$dd_catch` guard, so it's skipped until the SDK defines it.
+This ensures that instrumented code never crashes, even if the SDK has not been loaded. Without the SDK, `globalThis.$dd` is `undefined`, so `$dd_p0` is `undefined` and all return and throw hooks are skipped. The Exception Replay catch hook has its own `globalThis.$dc` guard, so it's skipped until the SDK defines it.
 
 This also covers instrumented code that runs in another global scope than the page, such as a sandboxed iframe, a worker built from a string, or a function converted to a string and evaluated elsewhere. That code runs normally, but its probes can't fire unless the Browser Debugger SDK is initialized in the same global scope.
 
@@ -422,10 +419,10 @@ The global is defined even when all the fields are omitted. The first chunk to e
 
 ### Invocation handles
 
-Each instrumented function keeps a function-scoped binding (`$dd_p0`) for the active call. `$dd_probes` returns the probes registered for the function, and `$dd_entry` replaces them with an opaque handle for that invocation. Because the binding is local to each call, concurrent asynchronous invocations pair their own entry and exit hooks even when they finish out of order.
+Each instrumented function keeps a function-scoped binding (`$dd_p0`) for the active call. When a probe is registered for that function, `globalThis.$dd.<functionId>(args, self)` runs the entry hooks and returns a callable handle function for that invocation (with a `$ddt` method attached for exceptions). Because the binding is local to each call, concurrent asynchronous invocations pair their own entry and exit hooks even when they finish out of order.
 
-When no probe produces an entry (due to sampling, entry conditions, or lifetime budgets), `$dd_entry` returns `undefined` and the return and throw hooks are skipped. The SDK retains the receiver and arguments passed to `$dd_entry`, so exit hooks only receive them again if they may have changed (see [Reassigned parameters](./EXAMPLES.md#reassigned-parameters)).
+When no probe produces an entry (due to sampling, entry conditions, or lifetime budgets), the entry call returns `undefined` and the return and throw hooks are skipped. The SDK retains the receiver and arguments passed at entry, so exit hooks only receive reassigned parameters or an updated receiver when they may have changed (see [Reassigned parameters](./EXAMPLES.md#reassigned-parameters)).
 
 ### Activating probes
 
-When the Debugger SDK loads and `DD_DEBUGGER.init()` is called, it defines `$dd_probes` and sets up `$dd_entry`, `$dd_return`, `$dd_throw`, and `$dd_catch`. Probes begin working immediately on the next function invocation — no rebuild required. The ordering of SDK initialization vs. application code execution does not matter.
+When the Debugger SDK loads and `DD_DEBUGGER.init()` is called, it initializes `$dd` (populated whenever at least one probe is active, `undefined` when dormant) and `$dc` (for Exception Replay). Probes begin working immediately on the next function invocation — no rebuild required. The ordering of SDK initialization vs. application code execution does not matter.

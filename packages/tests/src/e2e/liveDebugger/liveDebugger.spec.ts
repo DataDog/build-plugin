@@ -62,9 +62,9 @@ describe('Live Debugger', () => {
         await userFlow(testBaseUrl, page, bundler);
         expect((await bundleRequest).ok()).toBe(true);
 
-        // Without the debugger SDK, nothing defines `$dd_probes`, and the
+        // Without the debugger SDK, nothing defines `$dd`, and the
         // instrumented code must still run safely.
-        const probesType = await page.evaluate(() => typeof (globalThis as any).$dd_probes);
+        const probesType = await page.evaluate(() => typeof (globalThis as any).$dd);
         expect(probesType).toBe('undefined');
 
         await expect(page.locator('#status')).toHaveText('Ready');
@@ -114,17 +114,9 @@ describe('Live Debugger', () => {
         await userFlow(testBaseUrl, page, bundler);
 
         // Override globals to simulate the Datadog Browser Debugger SDK
-        // being loaded with active probes. $dd_probes returns a truthy probe
-        // object, and $dd_entry/$dd_return/$dd_throw are recording stubs.
-        //
-        // $dd_entry must return a handle identifying the invocation: the
-        // generated code stores it back into the same binding, so returning
-        // undefined would make every exit guard false. The exit hooks check
-        // that they were given that handle rather than the probe object, which
-        // is what catches a bundled exit form that forgot to forward it.
-        //
-        // $dd_return must return the returnValue (its 2nd arg) because
-        // the comma-expression return pattern uses its return value.
+        // being loaded with active probes. `globalThis.$dd.<functionId>` returns
+        // a callable invocation handle whose call reports returns (returning the
+        // return value) and whose `$ddt` method reports uncaught throws.
         const { values, entryCount, returnCount, throwCount, handleMismatches } =
             await page.evaluate(() => {
                 const g = globalThis as any;
@@ -133,31 +125,40 @@ describe('Live Debugger', () => {
                 let throws = 0;
                 let mismatches = 0;
 
-                const checkHandle = (handle: unknown) => {
-                    const isHandle =
-                        typeof handle === 'object' &&
-                        handle !== null &&
-                        'id' in handle &&
-                        typeof handle.id === 'number';
-                    if (!isHandle) {
-                        mismatches++;
-                    }
-                };
-
-                g.$dd_probes = () => ({ active: true });
-                g.$dd_entry = () => {
-                    entries++;
-                    return { id: entries };
-                };
-                g.$dd_return = (handle: unknown, returnValue: unknown) => {
-                    returns++;
-                    checkHandle(handle);
-                    return returnValue;
-                };
-                g.$dd_throw = (handle: unknown) => {
-                    throws++;
-                    checkHandle(handle);
-                };
+                const activeIds = new Set<number>();
+                g.$dd = new globalThis.Proxy(
+                    {},
+                    {
+                        get: (_target, prop) => {
+                            if (typeof prop !== 'string') {
+                                return undefined;
+                            }
+                            return () => {
+                                entries++;
+                                const id = entries;
+                                activeIds.add(id);
+                                const handle = Object.assign(
+                                    (returnValue?: unknown) => {
+                                        returns++;
+                                        if (!activeIds.delete(id)) {
+                                            mismatches++;
+                                        }
+                                        return returnValue;
+                                    },
+                                    {
+                                        $ddt: () => {
+                                            throws++;
+                                            if (!activeIds.delete(id)) {
+                                                mismatches++;
+                                            }
+                                        },
+                                    },
+                                );
+                                return handle;
+                            };
+                        },
+                    },
+                );
 
                 const p = g.ddTestPatterns;
                 const v: Record<string, unknown> = {};
@@ -213,8 +214,7 @@ describe('Live Debugger', () => {
         expect(returnCount).toBeGreaterThan(0);
         expect(throwCount).toBe(1);
 
-        // Every exit hook received the handle $dd_entry returned, not the
-        // probe object $dd_probes handed to $dd_entry.
+        // Every invocation handle exited exactly once.
         expect(handleMismatches).toBe(0);
 
         expect(errors).toEqual([]);

@@ -8,7 +8,12 @@ import type * as t from '@babel/types';
 
 import type { BabelPath } from './babel-path.types';
 import { resolveCjsDefaultExport } from './cjs-interop';
-import { createFunctionIdGenerator, getFunctionName, parseFunctionId } from './functionId';
+import {
+    createFunctionIdGenerator,
+    getFunctionName,
+    hashFunctionId,
+    parseFunctionId,
+} from './functionId';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
 const babelTypes = require('@babel/types') as typeof import('@babel/types');
@@ -595,5 +600,24 @@ describe('parseFunctionId', () => {
 
     test.each(cases)('should $description', ({ input, expected }) => {
         expect(parseFunctionId(input)).toEqual(expected);
+    });
+});
+
+describe('hashFunctionId', () => {
+    test('should produce a deterministic 12-character valid JS identifier without a leading underscore', () => {
+        const samples = [
+            'src/utils.js;add',
+            'src/cart.js;Cart.total',
+            'app/src/main.js;<anonymous>',
+            ...Array.from({ length: 200 }, (_, i) => `src/mod${i}.ts;fn${i}`),
+        ];
+
+        for (const readableId of samples) {
+            const hashed = hashFunctionId(readableId);
+            expect(hashed).toMatch(/^[A-Za-z$][A-Za-z0-9_$]{11}$/);
+            expect(hashed).toBe(hashFunctionId(readableId));
+        }
+
+        expect(new Set(samples.map(hashFunctionId)).size).toBe(samples.length);
     });
 });
