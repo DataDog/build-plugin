@@ -320,11 +320,11 @@ describe('transformCode', () => {
     });
 
     describe('receiver', () => {
-        // Entry `$dd?.<id>?.(args?, self?)` and catch `$dc?.<id>($dd_e, $dd_pN, args?, self?)`
+        // Entry `$dd?.<id>?.(args?, self?)` and catch `$dc?.<id>?.($dd_e, $dd_pN, args?, self?)`
         // pass the receiver as their final argument, or omit it when top-level ESM `this` is
         // known to be `undefined`.
         const HOOK_CALL_PATTERN =
-            /globalThis\.\$(?:dd|dc)\?\.[A-Za-z$][A-Za-z0-9_$]{11}(?:\?\.)?\(([^)]*)\)/g;
+            /globalThis\.\$(?:dd|dc)\?\.[A-Za-z][A-Za-z0-9_]{11}(?:\?\.)?\(([^)]*)\)/g;
         const getReceivers = (code: string) => {
             const matches = code.matchAll(HOOK_CALL_PATTERN);
             return Array.from(matches, (match) => {
@@ -1576,7 +1576,7 @@ describe('transformCode', () => {
     });
 
     describe('function IDs', () => {
-        const PROBE_ID_RX = /globalThis\.\$dd\?\.([A-Za-z$][A-Za-z0-9_$]{11})/g;
+        const PROBE_ID_RX = /globalThis\.\$dd\?\.([A-Za-z][A-Za-z0-9_]{11})/g;
         // The readable IDs of the functions that the code's probe calls pass the hash of.
         const getProbeIds = (result: TransformResult) => {
             const matches = result.code.matchAll(PROBE_ID_RX);
@@ -1664,7 +1664,7 @@ describe('transformCode', () => {
             ({ readableId }) => {
                 const functionId = hashFunctionId(readableId);
 
-                expect(functionId).toMatch(/^[A-Za-z$][A-Za-z0-9_$]{11}$/);
+                expect(functionId).toMatch(/^[A-Za-z][A-Za-z0-9_]{11}$/);
                 expect(hashFunctionId(readableId)).toBe(functionId);
             },
         );
@@ -1672,7 +1672,7 @@ describe('transformCode', () => {
         it('should hash the readable ID with SHA-256', () => {
             // Stable 12-character identifier derived from the SHA-256 of `a.js;f`. Changing how
             // IDs are hashed would change the ID of every function.
-            expect(hashFunctionId('a.js;f')).toBe('BuowRvFg$15W');
+            expect(hashFunctionId('a.js;f')).toBe('PCEkB8VMMUl1');
         });
 
         it('should give names that differ only in a lone surrogate different IDs', () => {
@@ -1789,7 +1789,7 @@ describe('transformCode', () => {
             const id = hashFunctionId('src/utils.ts;add');
 
             expect(result.code).toBe(
-                `function add(a, b) {let $dd_p0=${probeLookup('src/utils.ts;add')}?.({a,b},this),$dd_rv0;try{ return ($dd_rv0=a + b,$dd_p0?$dd_p0($dd_rv0):$dd_rv0); }catch($dd_e){throw globalThis.$dc?.${id}($dd_e,$dd_p0,{a,b},this),$dd_e}}`,
+                `function add(a, b) {let $dd_p0=${probeLookup('src/utils.ts;add')}?.({a,b},this),$dd_rv0;try{ return ($dd_rv0=a + b,$dd_p0?$dd_p0($dd_rv0):$dd_rv0); }catch($dd_e){throw globalThis.$dc?.${id}?.($dd_e,$dd_p0,{a,b},this),$dd_e}}`,
             );
         });
 
@@ -1801,7 +1801,7 @@ describe('transformCode', () => {
             });
 
             expect(result.code).toContain(
-                `catch($dd_e){throw globalThis.$dc?.${hashFunctionId('src/utils.ts;getTime')}($dd_e,$dd_p0,0,this),$dd_e}`,
+                `catch($dd_e){throw globalThis.$dc?.${hashFunctionId('src/utils.ts;getTime')}?.($dd_e,$dd_p0,0,this),$dd_e}`,
             );
         });
 
@@ -1878,7 +1878,7 @@ describe('transformCode', () => {
                     'class A {}',
                     'class B extends A {',
                     '  constructor(items) {let $dd_t;',
-                    `    ($dd_t = super(items.map((x) => {let $dd_p0=${probeLookup('src/utils.ts;B.constructor/<anonymous>')}?.({x},$dd_t),$dd_rv0;try{return($dd_rv0=x * 2,$dd_p0?$dd_p0($dd_rv0,0,$dd_t):$dd_rv0)}catch($dd_e){throw $dd_p0?.$ddt($dd_e,0,$dd_t),$dd_e}})));`,
+                    `    ($dd_t=super(items.map((x) => {let $dd_p0=${probeLookup('src/utils.ts;B.constructor/<anonymous>')}?.({x},$dd_t),$dd_rv0;try{return($dd_rv0=x * 2,$dd_p0?$dd_p0($dd_rv0,0,$dd_t):$dd_rv0)}catch($dd_e){throw $dd_p0?.$ddt($dd_e,0,$dd_t),$dd_e}})));`,
                     '  }',
                     '}',
                 ),

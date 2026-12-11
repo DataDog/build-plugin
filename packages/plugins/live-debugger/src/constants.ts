@@ -16,7 +16,7 @@ export const SKIP_INSTRUMENTATION_COMMENT = '@dd-no-instrumentation';
 export const LIVE_DEBUGGER_THROW_METHOD = '$ddt';
 
 // The instrumented code identifies each function by a hash of its readable ID: 12 valid JS
-// identifier characters (`[A-Za-z$][A-Za-z0-9_$]{11}`), ~71.7 bits, used directly as a property
+// identifier characters (`[A-Za-z][A-Za-z0-9_]{11}`), ~71.5 bits, used directly as a property
 // name on the probe registry and catch proxy without string literals.
 export const FUNCTION_ID_HASH_LENGTH = 12;
 // Key under which each module keeps the readable IDs of its function IDs, where the bundler caches

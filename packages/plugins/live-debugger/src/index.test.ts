@@ -291,6 +291,87 @@ describe('getLiveDebuggerPlugin', () => {
         });
     });
 
+    describe('optional-chaining target detection', () => {
+        const sampleCode = 'function f(x) { return x + 1; }';
+
+        it('should fall back to ES2015 syntax when esbuild disables optional-chain via supported', () => {
+            const plugin = getLiveDebuggerPlugin(
+                makeOptions({ include: [], exclude: [] }),
+                getContextMock({ buildRoot: '/', getLogger: jest.fn(() => mockLog) }),
+            );
+            plugin.esbuild?.setup?.({
+                initialOptions: { target: 'es2020', supported: { 'optional-chain': false } },
+                onStart: jest.fn(),
+                onEnd: jest.fn(),
+            } as never);
+            const { handler } = getTransformHook(plugin);
+            const result = handler.call(mockBuildContext, sampleCode, '/src/a.js') as {
+                code: string;
+            };
+
+            expect(result.code).toContain('globalThis.$dd&&$dd.');
+            expect(result.code).not.toContain('?.');
+        });
+
+        it('should fall back to ES2015 syntax when Vite esbuild disables optional-chain via supported', () => {
+            const plugin = getLiveDebuggerPlugin(
+                makeOptions({ include: [], exclude: [] }),
+                getContextMock({ buildRoot: '/', getLogger: jest.fn(() => mockLog) }),
+            );
+            const configResolved = plugin.vite?.configResolved;
+            const fn =
+                typeof configResolved === 'function' ? configResolved : configResolved?.handler;
+            fn?.call(
+                {} as never,
+                {
+                    command: 'build',
+                    build: { target: 'es2020' },
+                    esbuild: { supported: { 'optional-chain': false } },
+                } as never,
+            );
+            const { handler } = getTransformHook(plugin);
+            const result = handler.call(mockBuildContext, sampleCode, '/src/a.js') as {
+                code: string;
+            };
+
+            expect(result.code).toContain('globalThis.$dd&&$dd.');
+            expect(result.code).not.toContain('?.');
+        });
+
+        it('should read webpack output.environment.optionalChaining after defaults are applied in afterEnvironment', () => {
+            const plugin = getLiveDebuggerPlugin(
+                makeOptions({ include: [], exclude: [] }),
+                getContextMock({ buildRoot: '/', getLogger: jest.fn(() => mockLog) }),
+            );
+            let afterEnvironmentCb: (() => void) | undefined;
+            const options: { output?: { environment?: { optionalChaining?: boolean } } } = {};
+            plugin.webpack?.({
+                options,
+                hooks: {
+                    afterEnvironment: {
+                        tap: (_name: string, cb: () => void) => {
+                            afterEnvironmentCb = cb;
+                        },
+                    },
+                    compilation: { tap: jest.fn() },
+                    afterEmit: { tapPromise: jest.fn() },
+                },
+            } as never);
+
+            // Simulate webpack's applyWebpackOptionsDefaults setting optionalChaining = false
+            options.output = { environment: { optionalChaining: false } };
+            afterEnvironmentCb?.();
+
+            const { handler } = getTransformHook(plugin);
+            const result = handler.call(mockBuildContext, sampleCode, '/src/a.js') as {
+                code: string;
+            };
+
+            expect(result.code).toContain('globalThis.$dd&&$dd.');
+            expect(result.code).not.toContain('?.');
+        });
+    });
+
     describe('source-map composition', () => {
         const LINES_SHIFTED = 4;
 

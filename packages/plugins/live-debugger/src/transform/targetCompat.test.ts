@@ -7,7 +7,7 @@ import { targetSupportsOptionalChaining } from './targetCompat';
 describe('targetSupportsOptionalChaining', () => {
     const cases: Array<{
         description: string;
-        target: string | string[] | undefined;
+        target: string | string[] | false | undefined;
         expected: boolean;
     }> = [
         {
@@ -16,11 +16,22 @@ describe('targetSupportsOptionalChaining', () => {
             expected: true,
         },
         {
+            description: 'default to true when target is false (Vite no-transpile)',
+            target: false,
+            expected: true,
+        },
+        {
             description: 'default to true when target is an empty array',
             target: [],
             expected: true,
         },
         { description: 'support es2020 and newer', target: 'es2020', expected: true },
+        {
+            description: 'normalize whitespace and casing',
+            target: [' ES2020 ', 'Chrome91'],
+            expected: true,
+        },
+        { description: 'parse 3-part versions', target: 'safari13.1.0', expected: true },
         { description: 'support es2022', target: 'es2022', expected: true },
         { description: 'support esnext', target: 'esnext', expected: true },
         {

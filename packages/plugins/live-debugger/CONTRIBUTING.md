@@ -29,7 +29,7 @@ A few invariants to keep in mind when changing the transform:
 -   **Lazy peer dependencies**: Babel packages and `magic-string` are optional peer dependencies. Keep them lazy-loaded so consumers who don't use Live Debugger don't need them installed.
 -   **Source maps**: Changes to wrappers, returns, or error handling should preserve source maps (see [`src/sourcemap.integration.test.ts`](./src/sourcemap.integration.test.ts)).
 -   **Dormant path and RUM privacy**: Keep `$dd` and `$dc` lookups as identifier property accesses guarded by `globalThis.$dd` / `globalThis.$dc` (`globalThis.$dd?.<id>?.(...)` on ES2020+ targets, falling back to `globalThis.$dd && $dd.<id>` on older targets). Function IDs are valid JS identifiers with zero string literals, so RUM privacy leaves them untouched without needing call-argument exclusions.
--   **Symbol scan markers**: Every instrumented function must have one `globalThis.$dd?.<id>` (or `$dd.<id>`) lookup at the start and one `?.$ddt(` / `.$ddt(` (or `globalThis.$dc?.<id>(` / `$dc.<id>(`) call at the end, anchored to the body's braces.
+-   **Symbol scan markers**: Every instrumented function must have one `globalThis.$dd?.<id>` (or `globalThis.$dd && $dd.<id>`) lookup at the start and one `catch(e){...$ddt(e` (or `globalThis.$dc?.<id>?.(` / `globalThis.$dc && $dc.<id> && $dc.<id>(`) call at the end, anchored to the body's braces.
 
 ## Hook contract
 
@@ -51,7 +51,7 @@ Optional trailing arguments are omitted when unused, or passed as `0` when a lat
 
 ## Function IDs
 
-Every instrumented function gets an opaque 12-character JS identifier derived from SHA-256 of a readable ID (`<repo-relative-path>;<qualified-name>`, with `#<n>` for duplicates in the same file): first character in `[A-Za-z$]`, remaining 11 in `[A-Za-z0-9_$]`. See [`src/transform/functionId.ts`](./src/transform/functionId.ts).
+Every instrumented function gets an opaque 12-character JS identifier derived from SHA-256 of a readable ID (`<repo-relative-path>;<qualified-name>`, with `#<n>` for duplicates in the same file): first character in `[A-Za-z]`, remaining 11 in `[A-Za-z0-9_]`. See [`src/transform/functionId.ts`](./src/transform/functionId.ts).
 
 Outside the plugin, IDs are opaque and mapped back to files and names via the uploaded symbols. Changing the hash or readable ID format changes every function's ID across builds.
 

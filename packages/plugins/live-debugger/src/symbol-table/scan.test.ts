@@ -39,7 +39,7 @@ describe('scanChunk', () => {
         },
         {
             description: 'close functions built with Exception Replay on their catch hook',
-            code: `let p=globalThis.$dd?.${ID_OUTER}?.();try{const b=()=>{let q=globalThis.$dd&&$dd.${ID_INNER};try{}catch(e){throw globalThis.$dc&&$dc.${ID_INNER}(e,q,{a},this),e}};}catch(e){throw globalThis.$dc?.${ID_OUTER}(e,p,0,this),e}`,
+            code: `let p=globalThis.$dd?.${ID_OUTER}?.();try{const b=()=>{let q=globalThis.$dd&&$dd.${ID_INNER};try{}catch(e){throw globalThis.$dc&&$dc.${ID_INNER}&&$dc.${ID_INNER}(e,q,{a},this),e}};}catch(e){throw globalThis.$dc?.${ID_OUTER}?.(e,p,0,this),e}`,
             expected: {
                 functionIds: [ID_OUTER, ID_INNER],
                 parentIndexes: [undefined, 0],
@@ -56,8 +56,17 @@ describe('scanChunk', () => {
             },
         },
         {
+            description: 'ignore $ddt marker text inside strings and unrelated $ddt methods',
+            code: `let p=globalThis.$dd?.${ID_ONE}?.();try{obj.$ddt(x);return "p.$ddt(" + "p.$ddt(e)";}catch(e){throw p?.$ddt(e),e}`,
+            expected: {
+                functionIds: [ID_ONE],
+                parentIndexes: [undefined],
+                paired: true,
+            },
+        },
+        {
             description: 'only close a function on its own catch hook',
-            code: `let p=globalThis.$dd?.${ID_ONE}?.();try{}catch(e){globalThis.$dc?.${ID_OTHER}(e,p);throw globalThis.$dc?.${ID_ONE}(e,p),e}`,
+            code: `let p=globalThis.$dd?.${ID_ONE}?.();try{}catch(e){globalThis.$dc?.${ID_OTHER}?.(e,p);throw globalThis.$dc?.${ID_ONE}?.(e,p),e}`,
             expected: {
                 functionIds: [ID_ONE],
                 parentIndexes: [undefined],
@@ -66,7 +75,7 @@ describe('scanChunk', () => {
         },
         {
             description: 'accept whitespace around the property access',
-            code: `globalThis . $dd ?. ${ID_ONE} ; p ?. $ddt ( e );`,
+            code: `globalThis . $dd ?. ${ID_ONE} ; catch ( e ) { throw p ?. $ddt ( e ) , e }`,
             expected: {
                 functionIds: [ID_ONE],
                 parentIndexes: [undefined],
@@ -74,8 +83,8 @@ describe('scanChunk', () => {
             },
         },
         {
-            description: 'ignore member accesses on other receivers, wrong lengths, and non-calls',
-            code: `obj.$dd.${ID_ONE};x$dd.${ID_ONE};globalThis.$dd.shortId;globalThis.$dd.${ID_ONE}Extra;globalThis.$dd._underscored;function $ddt(a){}`,
+            description: 'ignore bare $dd, other receivers, wrong lengths, and non-calls',
+            code: `$dd.setAttribute;$dd.${ID_ONE};obj . $dd . ${ID_ONE};obj.$dd.${ID_ONE};x$dd.${ID_ONE};globalThis.$dd.shortId;globalThis.$dd.${ID_ONE}Extra;globalThis.$dd._underscored;function $ddt(a){}`,
             expected: {
                 functionIds: [],
                 parentIndexes: [],
@@ -84,7 +93,7 @@ describe('scanChunk', () => {
         },
         {
             description: 'report a closing marker without an opening one',
-            code: `p?.$ddt(e);globalThis.$dd?.${ID_ONE}?.();p?.$ddt(e);`,
+            code: `catch(e){throw p?.$ddt(e),e}globalThis.$dd?.${ID_ONE}?.();catch(e){throw p?.$ddt(e),e}`,
             expected: {
                 functionIds: [ID_ONE],
                 parentIndexes: [undefined],

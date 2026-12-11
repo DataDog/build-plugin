@@ -251,6 +251,25 @@ describe('Exception Replay catch hook', () => {
         expect(throwCalls).toEqual([output.error]);
     });
 
+    it('should preserve the original error when a non-SDK truthy globalThis.$dc object is present', () => {
+        for (const supportsOptionalChaining of [true, false]) {
+            const { code } = transformCode({
+                ...BASE_OPTIONS,
+                code: 'function f(a) { throw new Error("original:" + a); }',
+                supportsOptionalChaining,
+            });
+            const output: Record<string, unknown> = {};
+            const sandbox: Record<string, unknown> = { out: output, $dc: {} };
+            sandbox.globalThis = sandbox;
+            runInNewContext(
+                `${code}\ntry { f(42); } catch (error) { out.error = error; }`,
+                sandbox,
+            );
+            expect((output.error as Error).name).toBe('Error');
+            expect((output.error as Error).message).toBe('original:42');
+        }
+    });
+
     it('should work with ES2015 fallback even when $dc is shadowed locally', () => {
         const { catchCalls, output } = runInstrumented(
             'function f(a) { const $dc = 123; throw new Error("boom " + a + $dc); }',

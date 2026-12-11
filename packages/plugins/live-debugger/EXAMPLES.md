@@ -175,7 +175,7 @@ function earlyExit(x) {
 
 // After
 function earlyExit(x) {
-    let $dd_p0 = globalThis.$dd?.hw$IoqwwRqlD?.({x}, this);
+    let $dd_p0 = globalThis.$dd?.hwAIoqwwRqlD?.({x}, this);
     try {
         if (!x) {
             return $dd_p0?.();
@@ -199,14 +199,14 @@ if (!x) return $dd_p0?.();
 
 ## Multiple returns
 
-Every `return` statement is wrapped independently. Non-atomic return expressions (like `-x`) use
+Every `return` statement is wrapped independently. Non-atomic return expressions (like `x * -1`) use
 `$dd_rv0`, while atomic identifiers (like `x`) skip it.
 
 ```js
 // Before
 function abs(x) {
     if (x < 0) {
-        return -x;
+        return x * -1;
     }
     return x;
 }
@@ -216,7 +216,7 @@ function abs(x) {
     let $dd_p0 = globalThis.$dd?.zB5hW9WJusv4?.({x}, this), $dd_rv0;
     try {
         if (x < 0) {
-            return ($dd_rv0 = -x, $dd_p0 ? $dd_p0($dd_rv0) : $dd_rv0);
+            return ($dd_rv0 = x * -1, $dd_p0 ? $dd_p0($dd_rv0) : $dd_rv0);
         }
         return $dd_p0 ? $dd_p0(x) : x;
     } catch ($dd_e) { throw $dd_p0?.$ddt($dd_e), $dd_e; }
@@ -476,7 +476,7 @@ function add(a, b) {
     try {
         const sum = a + b;
         return $dd_p0 ? $dd_p0(sum, {sum}) : sum;
-    } catch ($dd_e) { throw globalThis.$dc?.xaJfrIYCfKs0($dd_e, $dd_p0, {a, b}, this), $dd_e; }
+    } catch ($dd_e) { throw globalThis.$dc?.xaJfrIYCfKs0?.($dd_e, $dd_p0, {a, b}, this), $dd_e; }
 }
 ```
 
@@ -493,7 +493,7 @@ function getTime() {
     let $dd_p0 = globalThis.$dd?.yGqHgIvH8A_h?.(0, this), $dd_rv0;
     try {
         return ($dd_rv0 = Date.now(), $dd_p0 ? $dd_p0($dd_rv0) : $dd_rv0);
-    } catch ($dd_e) { throw globalThis.$dc?.yGqHgIvH8A_h($dd_e, $dd_p0, 0, this), $dd_e; }
+    } catch ($dd_e) { throw globalThis.$dc?.yGqHgIvH8A_h?.($dd_e, $dd_p0, 0, this), $dd_e; }
 }
 ```
 

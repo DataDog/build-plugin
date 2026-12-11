@@ -22,15 +22,17 @@ const LONE_SURROGATE_RX = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF
 // that UTF-16 can't be the UTF-8 of another ID.
 const UTF16_MARKER = Buffer.from([0xff]);
 
-// First character of a hashed function ID: a valid JS identifier start, excluding `_` so an ID
-// can never start with `__` (e.g. `__proto__`). Length-12 IDs also never collide with any
+// First character of a hashed function ID: an ASCII letter so an ID is always a valid JS
+// identifier, never starts with `_` (e.g. `__proto__`), and never contains `$` (which collides
+// with query template variables in Datadog). Length-12 IDs also never collide with any
 // `Object.prototype` property.
-const FUNCTION_ID_START_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz$';
+const FUNCTION_ID_START_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+const FUNCTION_ID_TAIL_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_';
 
 /**
  * Return the function ID that the instrumented code and the symbol table use for a readable
- * function ID: 12 valid JS identifier characters (`[A-Za-z$][A-Za-z0-9_$]{11}`) derived from the
- * SHA-256 of its UTF-8 (~71.7 bits). It's stable across builds because the readable ID is, and
+ * function ID: 12 valid JS identifier characters (`[A-Za-z][A-Za-z0-9_]{11}`) derived from the
+ * SHA-256 of its UTF-8 (~71.5 bits). It's stable across builds because the readable ID is, and
  * can be emitted directly as a property name without string literals.
  */
 export function hashFunctionId(readableId: string): string {
@@ -43,14 +45,12 @@ export function hashFunctionId(readableId: string): string {
         hash.update(readableId, 'utf8');
     }
     const digest = hash.digest();
-    const firstChar =
-        FUNCTION_ID_START_CHARS[digest.readUInt16BE(0) % FUNCTION_ID_START_CHARS.length];
-    const tail = digest
-        .subarray(2, 11)
-        .toString('base64url')
-        .slice(0, FUNCTION_ID_HASH_LENGTH - 1)
-        .replace(/-/g, '$');
-    return `${firstChar}${tail}`;
+    let result = FUNCTION_ID_START_CHARS[digest.readUInt16BE(0) % FUNCTION_ID_START_CHARS.length];
+    for (let i = 1; i < FUNCTION_ID_HASH_LENGTH; i++) {
+        result +=
+            FUNCTION_ID_TAIL_CHARS[digest.readUInt16BE(i * 2) % FUNCTION_ID_TAIL_CHARS.length];
+    }
+    return result;
 }
 
 // Per function ID, the readable ID it's the hash of. A plain object, so bundler caches can store it.

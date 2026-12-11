@@ -614,7 +614,7 @@ describe('hashFunctionId', () => {
 
         for (const readableId of samples) {
             const hashed = hashFunctionId(readableId);
-            expect(hashed).toMatch(/^[A-Za-z$][A-Za-z0-9_$]{11}$/);
+            expect(hashed).toMatch(/^[A-Za-z][A-Za-z0-9_]{11}$/);
             expect(hashed).toBe(hashFunctionId(readableId));
         }
 

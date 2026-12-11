@@ -37,5 +37,5 @@ export const LIVE_DEBUGGER_PROBES_GLOBAL = '$dd';
 
 // Global Proxy that Live Debugger instrumentation calls, when Exception Replay
 // is enabled, for every exception that leaves an instrumented function
-// (`globalThis.$dc?.<id>(...)`).
+// (`globalThis.$dc?.<id>?.(...)`).
 export const LIVE_DEBUGGER_CATCH_GLOBAL = '$dc';

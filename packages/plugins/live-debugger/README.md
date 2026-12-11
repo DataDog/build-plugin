@@ -112,10 +112,10 @@ After each production build, the plugin [uploads symbols](#symbol-upload) to Dat
 The Live Debugger plugin automatically instruments all JavaScript functions in your application at build time. It adds lightweight checks that can be activated at runtime without rebuilding your code.
 
 Each instrumented function gets:
-- A short identifier function ID, which stays the same across builds until the function is renamed or moved
+- A 12-character function ID (`[A-Za-z][A-Za-z0-9_]{11}`), which stays the same across builds until the function is renamed or moved
 - An entry probe lookup and parameter capture via `globalThis.$dd?.<id>?.(...)`, which returns a callable invocation handle (or `undefined` if no probes trigger)
 - Return value tracking with local variable capture via calling that handle (`$dd_p0(...)`)
-- Exception tracking via `$dd_p0?.$ddt(...)`, or via `globalThis.$dc?.<id>(...)` when [`exceptionReplay`](#livedebuggerexceptionreplay) is enabled
+- Exception tracking via `$dd_p0?.$ddt(...)`, or via `globalThis.$dc?.<id>?.(...)` when [`exceptionReplay`](#livedebuggerexceptionreplay) is enabled
 
 When no probes are active anywhere, `globalThis.$dd` is `undefined`, so the lookup short-circuits immediately with no allocation. When probes exist for a function but none trigger an entry (due to sampling, conditions, or budgets), the entry call returns `undefined` and skips the exit hooks too. On build targets that don't preserve ES2020 optional chaining, the plugin automatically emits an ES2015-compatible `&&` fallback. See [Invocation handles](#invocation-handles).
 
@@ -335,7 +335,7 @@ liveDebugger: {
 When `true`, every instrumented function also reports the exceptions that leave it, whether or not a probe is active, so the Browser Debugger SDK can capture the arguments of each frame an error passes through (Exception Replay). The catch block of each instrumented function calls `globalThis.$dc?.<id>` instead of `$dd_p0?.$ddt`, with the error, invocation handle, arguments, and receiver, so active probes get the exception too:
 
 ```javascript
-catch ($dd_e) { throw globalThis.$dc?.xaJfrIYCfKs0($dd_e, $dd_p0, {a, b}, this), $dd_e; }
+catch ($dd_e) { throw globalThis.$dc?.xaJfrIYCfKs0?.($dd_e, $dd_p0, {a, b}, this), $dd_e; }
 ```
 
 The call only runs when an exception leaves the function, so it adds no measurable cost to calls that don't throw. It repeats each function's ID and arguments, which grows the uncompressed output but compresses well. See [Bundle size impact](#bundle-size-impact), and the [Exception Replay examples](./EXAMPLES.md#exception-replay).

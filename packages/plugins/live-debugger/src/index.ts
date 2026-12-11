@@ -254,20 +254,32 @@ export const getLiveDebuggerPlugin = (
         esbuild: {
             ...symbolTableHooks.esbuild,
             setup(build) {
-                supportsOptionalChaining = targetSupportsOptionalChaining(
-                    build.initialOptions.target,
-                );
+                const optionalChainSupported =
+                    build.initialOptions.supported?.['optional-chain'] !== false;
+                supportsOptionalChaining =
+                    optionalChainSupported &&
+                    targetSupportsOptionalChaining(build.initialOptions.target);
                 return symbolTableHooks.esbuild?.setup?.(build);
             },
         },
         webpack(compiler) {
             supportsOptionalChaining =
                 compiler.options.output?.environment?.optionalChaining !== false;
+            // Webpack applies `output.environment` defaults (including browserslist targets) after
+            // plugins are applied, before `environment`/`afterEnvironment` hooks fire.
+            compiler.hooks.afterEnvironment.tap(PLUGIN_NAME, () => {
+                supportsOptionalChaining =
+                    compiler.options.output?.environment?.optionalChaining !== false;
+            });
             symbolTableHooks.webpack?.(compiler);
         },
         rspack(compiler) {
             supportsOptionalChaining =
                 compiler.options.output?.environment?.optionalChaining !== false;
+            compiler.hooks.afterEnvironment.tap(PLUGIN_NAME, () => {
+                supportsOptionalChaining =
+                    compiler.options.output?.environment?.optionalChaining !== false;
+            });
             symbolTableHooks.rspack?.(compiler);
         },
         // `buildStart` gets the input options after every plugin's `options` hook has run.
@@ -282,7 +294,12 @@ export const getLiveDebuggerPlugin = (
             ...symbolTableHooks.vite,
             configResolved(config) {
                 isViteBuild = config.command === 'build';
-                supportsOptionalChaining = targetSupportsOptionalChaining(config.build?.target);
+                const esbuildOptionalChainSupported =
+                    config.esbuild === false ||
+                    config.esbuild?.supported?.['optional-chain'] !== false;
+                supportsOptionalChaining =
+                    esbuildOptionalChainSupported &&
+                    targetSupportsOptionalChaining(config.build?.target);
                 return callHook(symbolTableHooks.vite?.configResolved, this, [config]);
             },
             buildStart(inputOptions) {

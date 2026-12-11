@@ -28,18 +28,35 @@ const escapeRegExp = (value: string) => value.replace(/[$()*+.?[\\\]^{|}]/g, '\\
 const PROBES_GLOBAL_PATTERN = escapeRegExp(LIVE_DEBUGGER_PROBES_GLOBAL);
 const CATCH_GLOBAL_PATTERN = escapeRegExp(LIVE_DEBUGGER_CATCH_GLOBAL);
 const THROW_METHOD_PATTERN = escapeRegExp(LIVE_DEBUGGER_THROW_METHOD);
-const FUNCTION_ID_PATTERN = `[A-Za-z$][A-Za-z0-9_$]{${FUNCTION_ID_HASH_LENGTH - 1}}`;
+const FUNCTION_ID_PATTERN = `[A-Za-z][A-Za-z0-9_]{${FUNCTION_ID_HASH_LENGTH - 1}}`;
+const IDENT_PATTERN = '[A-Za-z_$][\\w$]*';
 
 // Single-pass scanner for the three instrumentation markers:
-//   1. Entry probe lookup: `(globalThis.)?$dd(.|?.)<id>` -> capture group 1 (`startId`)
-//   2. Non-ER throw call:  `(.|?.)$ddt(`                  -> neither group set
-//   3. ER catch call:      `(globalThis.)?$dc(.|?.)<id>(` -> capture group 2 (`catchId`)
+//   1. Entry probe lookup (anchored on `globalThis.$dd`, ES2020 `?.` or ES2015 `&&`):
+//      -> capture group 1 (`startId`)
+//   2. Non-ER throw call inside the injected `catch(e){...p?.$ddt(e...}` block
+//      (error binding `\2` must match the first argument, skipping strings and unrelated `$ddt` methods):
+//      -> capture group 2 (`catchErrVar`)
+//   3. ER catch call (anchored on `globalThis.$dc`, ES2020 `?.<id>?.(` or ES2015 `&&$dc.<id>&&$dc.<id>(`):
+//      -> capture group 3 (`catchId`)
+const ENTRY_MARKER_PATTERN =
+    `(?<![\\w$.])globalThis\\s*(?:(?:\\?\\.|\\.)\\s*${PROBES_GLOBAL_PATTERN}\\s*(?:\\?\\.|\\.)|` +
+    `\\.\\s*${PROBES_GLOBAL_PATTERN}\\s*&&\\s*(?:globalThis\\s*\\.\\s*)?${PROBES_GLOBAL_PATTERN}\\s*\\.)\\s*` +
+    `(${FUNCTION_ID_PATTERN})(?![\\w$])`;
+const THROW_MARKER_PATTERN =
+    `(?<![\\w$])catch\\s*\\(\\s*(${IDENT_PATTERN})\\s*\\)\\s*\\{\\s*` +
+    `(?:(?:throw\\s*\\(?|if\\s*\\(\\s*${IDENT_PATTERN}\\s*\\)\\s*)\\s*)?` +
+    `(?:${IDENT_PATTERN}\\s*&&\\s*)?${IDENT_PATTERN}\\s*(?:\\?\\.|\\.)\\s*${THROW_METHOD_PATTERN}\\s*\\(\\s*\\2\\s*[,)]`;
+const CATCH_MARKER_PATTERN =
+    `(?<![\\w$.])globalThis\\s*(?:(?:\\?\\.|\\.)\\s*${CATCH_GLOBAL_PATTERN}\\s*(?:\\?\\.|\\.)|` +
+    `\\.\\s*${CATCH_GLOBAL_PATTERN}\\s*&&\\s*(?:(?:globalThis\\s*\\.\\s*)?${CATCH_GLOBAL_PATTERN}\\s*\\.\\s*${FUNCTION_ID_PATTERN}\\s*&&\\s*)?` +
+    `(?:globalThis\\s*\\.\\s*)?${CATCH_GLOBAL_PATTERN}\\s*\\.)\\s*(${FUNCTION_ID_PATTERN})\\s*(?:\\?\\.\\s*)?\\(`;
+
 const MARKER_RX = new RegExp(
-    `(?<![\\w$.])(?:globalThis\\s*(?:\\?\\.|\\.)\\s*)?${PROBES_GLOBAL_PATTERN}\\s*(?:\\?\\.|\\.)\\s*(${FUNCTION_ID_PATTERN})(?![\\w$])` +
-        `|(?:\\?\\.|\\.)\\s*${THROW_METHOD_PATTERN}\\s*\\(` +
-        `|(?<![\\w$.])(?:globalThis\\s*(?:\\?\\.|\\.)\\s*)?${CATCH_GLOBAL_PATTERN}\\s*(?:\\?\\.|\\.)\\s*(${FUNCTION_ID_PATTERN})\\s*\\(`,
+    `${ENTRY_MARKER_PATTERN}|${THROW_MARKER_PATTERN}|${CATCH_MARKER_PATTERN}`,
     'g',
 );
+const THROW_ACCESS_RX = new RegExp(`(?:\\?\\.|\\.)\\s*${THROW_METHOD_PATTERN}`);
 
 // The runtime bootstrap injected into every chunk records the chunk's debug ID.
 // Minifiers can drop the quotes around the key and change the quotes around the value.
@@ -49,9 +66,10 @@ const BUILD_METADATA_DEBUG_ID_RX =
 /**
  * Find the instrumented functions in a chunk's code, without parsing it.
  *
- * Every instrumented function contains one `$dd.<id>` (or `globalThis.$dd?.<id>`) lookup at the
- * start of its body and one call at its end, in the injected `catch`: `.$ddt(` (or `?.$ddt(`), or
- * `$dc.<id>(` (or `globalThis.$dc?.<id>(`) when built with Exception Replay. Minifiers keep both.
+ * Every instrumented function contains one `globalThis.$dd?.<id>` (or ES2015
+ * `globalThis.$dd&&$dd.<id>`) lookup at the start of its body and one call at its end, in the
+ * injected `catch`: `p?.$ddt(e` (or `p.$ddt(e`), or `globalThis.$dc?.<id>?.(` (or ES2015
+ * `globalThis.$dc&&$dc.<id>&&$dc.<id>(`) when built with Exception Replay. Minifiers keep both.
  * Pairing them like brackets gives each function's extent, and the nesting gives its enclosing
  * function.
  */
@@ -74,10 +92,10 @@ export const scanChunk = (code: string): ChunkScan => {
             continue;
         }
 
-        const catchId = match[2];
+        const catchId = match[3];
         if (catchId !== undefined) {
             // Only the catch hook of the innermost open function closes it, which also skips
-            // `$dc.<id>(` in strings. `.$ddt(` passes no function ID to check.
+            // `$dc.<id>(` in strings.
             const innermostFunction = openFunctions.at(-1);
             if (
                 innermostFunction === undefined ||
@@ -92,7 +110,11 @@ export const scanChunk = (code: string): ChunkScan => {
             paired = false;
             continue;
         }
-        functions[closedFunction].endOffset = offset;
+        const throwAccessMatch = catchId === undefined ? THROW_ACCESS_RX.exec(match[0]) : undefined;
+        functions[closedFunction].endOffset =
+            throwAccessMatch !== undefined && throwAccessMatch !== null
+                ? offset + throwAccessMatch.index
+                : offset;
     }
 
     if (openFunctions.length > 0) {

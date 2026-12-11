@@ -444,7 +444,7 @@ export function transformCode(options: TransformOptions): TransformResult {
                         !useThisAlias &&
                         hasUndefinedModuleThis &&
                         inheritsTopLevelThis(path, babelTypes);
-                    const receiverArg = getReceiverArg(useThisAlias, hasUndefinedThis);
+                    const receiverArg = getReceiverArg(useThisAlias);
 
                     const returns: ReturnInfo[] = [];
                     const needsTrailingReturn =
@@ -632,14 +632,15 @@ function injectInstrumentation(
         return formatReturnArguments(returnValue, frame, exitReceiver);
     };
 
-    // `globalThis.$dd` is `undefined` when no probes are active (allowing V8 to constant-fold the
-    // check away) and maps `<functionId> -> entryFn(args?, self?)` otherwise. `entryFn` returns a
+    // `globalThis.$dd` is `undefined` when no probes are active (short-circuiting on entry without
+    // allocating) and maps `<functionId> -> entryFn(args?, self?)` otherwise. `entryFn` returns a
     // callable per-invocation handle `p(value?, frame?, self?)` with a `p.$ddt(...)` throw method,
     // or `undefined` when no probe accepted the invocation.
     //
     // Using identifier property names emits zero string literals, so RUM privacy leaves them
     // untouched without needing call-argument exclusions. Running entry before `try` guarantees
-    // `p` is already a handle or `undefined` if anything inside `try` throws.
+    // `p` is already a handle or `undefined` if anything inside `try` throws (so `onEntry` must
+    // never throw).
     let probeDecl: string;
     if (supportsOptionalChaining) {
         probeDecl = `let ${probeVarName}=globalThis.${LIVE_DEBUGGER_PROBES_GLOBAL}?.${functionId}?.(${entryCallArgs})${rvDecl};`;
@@ -650,10 +651,11 @@ function injectInstrumentation(
         probeDecl = `let ${probeVarName}=globalThis.${LIVE_DEBUGGER_PROBES_GLOBAL}&&${probesRef}.${functionId}${rvDecl};if(${probeVarName})${probeVarName}=${probeVarName}(${entryCallArgs});`;
     }
 
-    // Exception Replay calls `globalThis.$dc.<id>(error, handle, fullArgs?, self?)` for every
+    // Exception Replay calls `globalThis.$dc?.<id>?.(error, handle, fullArgs?, self?)` for every
     // exception leaving the function (whether or not a probe was active at entry, including async
-    // functions entered before `DD_DEBUGGER.init()`). Without Exception Replay, `p.$ddt` reports
-    // the exception to any active probe on this invocation.
+    // functions entered before `DD_DEBUGGER.init()`). Guarding the call itself ensures a third-party
+    // `$dc` global without `<id>` never replaces the app's real exception with a TypeError. Without
+    // Exception Replay, `p.$ddt` reports the exception to any active probe on this invocation.
     let throwExpr: string;
     if (exceptionReplay) {
         const catchExtra = formatZeroPlaceholderArgs([entryArgs, entryReceiver]);
@@ -661,12 +663,12 @@ function injectInstrumentation(
             ? `$dd_e,${probeVarName},${catchExtra}`
             : `$dd_e,${probeVarName}`;
         if (supportsOptionalChaining) {
-            throwExpr = `globalThis.${LIVE_DEBUGGER_CATCH_GLOBAL}?.${functionId}(${catchArgs})`;
+            throwExpr = `globalThis.${LIVE_DEBUGGER_CATCH_GLOBAL}?.${functionId}?.(${catchArgs})`;
         } else {
             const catchRef = shadowsCatchGlobal
                 ? `globalThis.${LIVE_DEBUGGER_CATCH_GLOBAL}`
                 : LIVE_DEBUGGER_CATCH_GLOBAL;
-            throwExpr = `globalThis.${LIVE_DEBUGGER_CATCH_GLOBAL}&&${catchRef}.${functionId}(${catchArgs})`;
+            throwExpr = `globalThis.${LIVE_DEBUGGER_CATCH_GLOBAL}&&${catchRef}.${functionId}&&${catchRef}.${functionId}(${catchArgs})`;
         }
     } else {
         const throwExtra = formatZeroPlaceholderArgs([reassignedArgs, exitReceiver]);
@@ -831,7 +833,7 @@ function injectConstructorThisAlias(
     s.update(target.bodyStart, target.bodyStart + 1, `${code[target.bodyStart]}let $dd_t;`);
 
     for (const superCall of target.superCalls) {
-        s.appendLeft(superCall.start, '($dd_t = ');
+        s.appendLeft(superCall.start, '($dd_t=');
         s.appendLeft(superCall.end, ')');
     }
 }
@@ -984,22 +986,14 @@ function getDerivedConstructorForLexicalThis(
 }
 
 /**
- * What the hooks receive as the function's `this`.
+ * What the hooks receive as the function's `this` when not omitted.
  *
- * Where `this` is known to be `undefined`, `void 0` is passed instead. An injected `this` at the
- * top level of a module makes Rollup warn THIS_IS_UNDEFINED. Where Rollup can't map the
- * warning's position in injected code back to the source, it also warns SOURCEMAP_ERROR. Vite
- * hides the first warning but shows the second. Unlike `undefined`, `void 0` can't refer to a
- * local variable.
+ * Where `this` is known to be `undefined` (top-level ESM arrow functions), callers omit `self`
+ * altogether so Rollup never warns THIS_IS_UNDEFINED or SOURCEMAP_ERROR and the SDK defaults `self`
+ * to `undefined`. Inside derived class constructors, `$dd_t` holds the receiver aliased on `super()`.
  */
-function getReceiverArg(useThisAlias: boolean, hasUndefinedThis: boolean): string {
-    if (useThisAlias) {
-        return '$dd_t';
-    }
-    if (hasUndefinedThis) {
-        return 'void 0';
-    }
-    return 'this';
+function getReceiverArg(useThisAlias: boolean): string {
+    return useThisAlias ? '$dd_t' : 'this';
 }
 
 /**
