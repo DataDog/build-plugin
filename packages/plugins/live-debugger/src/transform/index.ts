@@ -938,7 +938,8 @@ function getReceiverArg(useThisAlias: boolean, hasUndefinedThis: boolean): strin
  * Where a function's `this` comes from. Arrow functions inherit it from the code around them.
  * - 'bound': the function binds it, or a function or class around it does.
  * - 'top-level': the file's top-level `this`.
- * - 'namespace-or-enum': the body of a TypeScript namespace or enum.
+ * - 'namespace-or-enum': the body of a TypeScript namespace or enum, where esbuild rejects
+ *   `this`. That includes the parameters of a function there, though they get its `this`.
  */
 type ThisSource = 'bound' | 'top-level' | 'namespace-or-enum';
 
@@ -951,13 +952,17 @@ function getThisSource(
     }
 
     let child: BabelTypes.Node = path.node;
-    // Decorators get the `this` around their class, even on parameters of a method.
+    // Decorators get the `this` around the class they decorate, even on parameters of a method.
+    // Babel's legacy decorators can also decorate the members of an object literal.
     let isInDecorator = false;
+    // Parameters get the `this` of their function, but esbuild rejects it there wherever it
+    // rejects it around the function.
+    let isInParameters = false;
     let current = path.parentPath;
     while (current) {
         const node = current.node;
         if (typesModule.isProgram(node)) {
-            return 'top-level';
+            return isInParameters ? 'bound' : 'top-level';
         }
         if (typesModule.isTSModuleDeclaration(node) || typesModule.isTSEnumDeclaration(node)) {
             return 'namespace-or-enum';
@@ -965,7 +970,9 @@ function getThisSource(
         if (typesModule.isDecorator(node)) {
             isInDecorator = true;
         } else if (isInDecorator) {
-            isInDecorator = !typesModule.isClass(node);
+            isInDecorator = !typesModule.isClass(node) && !typesModule.isObjectExpression(node);
+        } else if (isParameterOf(node, child, typesModule)) {
+            isInParameters = true;
         } else if (bindsThisFor(node, child, typesModule)) {
             return 'bound';
         }
@@ -977,12 +984,23 @@ function getThisSource(
     return 'bound';
 }
 
+function isParameterOf(
+    node: BabelTypes.Node,
+    child: BabelTypes.Node,
+    typesModule: BabelTypesModule,
+): boolean {
+    return (
+        typesModule.isFunction(node) &&
+        !typesModule.isArrowFunctionExpression(node) &&
+        node.params.some((param) => param === child)
+    );
+}
+
 /**
- * Whether the node binds the `this` of the code in its child node.
+ * Whether the node binds the `this` of the code in its child node, apart from parameters.
  *
- * A function that isn't an arrow binds it in its parameters and body, and a class in its field
- * initializers and static blocks. Computed member keys and the `extends` clause get the `this`
- * around the class.
+ * A function that isn't an arrow binds it in its body, and a class in its field initializers and
+ * static blocks. Computed member keys and the `extends` clause get the `this` around the class.
  */
 function bindsThisFor(
     node: BabelTypes.Node,
@@ -990,10 +1008,7 @@ function bindsThisFor(
     typesModule: BabelTypesModule,
 ): boolean {
     if (typesModule.isFunction(node)) {
-        return (
-            !typesModule.isArrowFunctionExpression(node) &&
-            (node.body === child || node.params.some((param) => param === child))
-        );
+        return !typesModule.isArrowFunctionExpression(node) && node.body === child;
     }
     if (
         typesModule.isClassProperty(node) ||

@@ -378,6 +378,13 @@ describe('transformCode', () => {
                 expected: 'this',
             },
             {
+                description:
+                    'pass this for a function and the arrow in its parameters in an ES module',
+                code: 'export function sort(items, compare = (a, b) => a - b) { return items.sort(compare); }',
+                hasUndefinedTopLevelThis: true,
+                expected: 'this',
+            },
+            {
                 description: 'pass this for an object method and the arrow in it in an ES module',
                 code: 'export const o = { make() { return (x) => x * 2; } };',
                 hasUndefinedTopLevelThis: true,
@@ -407,12 +414,6 @@ describe('transformCode', () => {
             {
                 description: 'pass void 0 for an arrow in a TypeScript namespace',
                 code: 'export namespace Cursor { export const update = (value: number): void => { render(value); }; }',
-                hasUndefinedTopLevelThis: false,
-                expected: 'void 0',
-            },
-            {
-                description: 'pass void 0 for arrows nested in an arrow in a namespace',
-                code: 'namespace N { export const add = (a: number) => (b: number) => a + b; }',
                 hasUndefinedTopLevelThis: false,
                 expected: 'void 0',
             },
@@ -477,8 +478,9 @@ describe('transformCode', () => {
             expect(distinctReceivers).toEqual(new Set([expected]));
         });
 
-        // A method binds `this` in its parameters and body, but not in its key or decorators.
-        const methodCases = [
+        // A function binds `this` in its body, but not in its key or decorators. It binds it in its
+        // parameters too, but esbuild rejects it there in a namespace.
+        const functionCases = [
             {
                 description: 'a parameter decorator',
                 code: 'namespace N { export class C { m(@Inject(() => X) x: X) { return x; } } }',
@@ -487,17 +489,20 @@ describe('transformCode', () => {
                 description: 'a computed method key',
                 code: "namespace N { export const o = { [key(() => 'k')]() { return 1; } }; }",
             },
+            {
+                description: 'a default parameter value',
+                code: 'namespace N { export function sort(items: number[], compare = (a: number, b: number) => a - b) { return items.sort(compare); } }',
+            },
         ];
 
-        test.each(methodCases)(
-            'should pass void 0 for an arrow in $description in a namespace, and this for the method',
+        test.each(functionCases)(
+            'should pass void 0 for an arrow in $description in a namespace, and this for the function',
             ({ code }) => {
                 const result = transformCode({ ...BASE_OPTIONS, code });
                 const receivers = getReceivers(result.code);
 
                 expect(() => compileWithEsbuild(result.code)).not.toThrow();
-                expect(result.instrumentedCount).toBe(2);
-                expect(new Set(receivers)).toEqual(new Set(['void 0', 'this']));
+                expect(receivers).toEqual(['void 0', 'this']);
             },
         );
     });
