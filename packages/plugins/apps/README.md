@@ -93,6 +93,10 @@ The dev server warns once for each distinct refusal and logs repeats at `debug`.
 
 To call one by hand, send that content type, for example `curl -X POST -H 'Content-Type: application/json' -d '{"functionName":"..."}' http://localhost:5173/__dd/debugBundle`.
 
+A request can name the function by its file, from the project root, and export instead, as `datadog-apps run` does: `{"file":"src/syncData.backend.ts","exportName":"syncData","args":[]}`. The dev server loads that file first, so it runs even if no frontend code imports it. `exportName` can be left out when the file exports one backend function; otherwise the error response lists the file's exports under `exports`.
+
+While it listens with authentication configured, the dev server records its URL and process ID in `node_modules/.datadog-apps/dev-server.json`, unless another live dev server already has, and removes the record when it closes, so `datadog-apps run` can send its call there. `datadog-apps run` ignores a record whose process has exited, as after Ctrl-C.
+
 ## Cloud execution
 
 Cloud execution (`dev:verify`, `/__dd/executeActionViaCloud`) bundles a backend function with the production settings a `vite build` upload gets, though the dev server runs under `NODE_ENV=development`, so it sends the bytes an upload would; `/__dd/debugBundle` returns that bundle, minified with names kept. Vite's stub for an optional peer dependency the app hasn't installed still follows the dev server's `NODE_ENV`.

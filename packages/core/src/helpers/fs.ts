@@ -64,6 +64,9 @@ export const outputJson = async (filepath: string, data: any) => {
     return prom;
 };
 
+// Return the canonical path, with symlinks resolved; throws if it doesn't exist.
+export const realpath = (filepath: string) => fsp.realpath(filepath);
+
 // Return the canonical path, with symlinks resolved, or the input path if it doesn't exist.
 export const realpathSync = (filepath: string) => {
     try {

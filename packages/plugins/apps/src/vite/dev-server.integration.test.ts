@@ -427,6 +427,93 @@ describe('Dev Server Middleware — real end-to-end local execution', () => {
         expect(results[0].pid).not.toBe(results[1].pid);
     }, 30000);
 
+    test('Should run a function named by file and export that nothing imports', async () => {
+        const req = createMockRequest('/__dd/executeAction', {
+            file: 'runByFile.backend.ts',
+            exportName: 'add',
+            args: [2, 3],
+        });
+        const res = createMockResponse();
+
+        server.middlewares(req, res, jest.fn());
+        await res.done;
+
+        expect(JSON.parse(res.getBody())).toEqual({ success: true, result: { data: 5 } });
+        expect(res.statusCode).toBe(200);
+    }, 30000);
+
+    test("Should run a file's only export when the request names none", async () => {
+        const req = createMockRequest('/__dd/executeAction', {
+            file: 'runByFileOnly.backend.ts',
+            args: [21],
+        });
+        const res = createMockResponse();
+
+        server.middlewares(req, res, jest.fn());
+        await res.done;
+
+        expect(JSON.parse(res.getBody())).toEqual({ success: true, result: { data: 42 } });
+        expect(res.statusCode).toBe(200);
+    }, 30000);
+
+    test.each([
+        {
+            description: 'an unknown export, named by absolute path as datadog-apps run does',
+            body: { file: path.join(FIXTURE_ROOT, 'runByFile.backend.ts'), exportName: 'missing' },
+            statusCode: 404,
+            error: '"runByFile.backend.ts" has no exported backend function "missing". Its exports: add, subtract.',
+            exports: ['add', 'subtract'],
+        },
+        {
+            description: 'no export name for a file with several',
+            body: { file: 'runByFile.backend.ts' },
+            statusCode: 400,
+            error: '"runByFile.backend.ts" exports several backend functions (add, subtract). Name one, as file#export.',
+            exports: ['add', 'subtract'],
+        },
+        {
+            description: 'a missing file',
+            body: { file: 'absent.backend.ts', exportName: 'add' },
+            statusCode: 404,
+            error: 'File "absent.backend.ts" not found',
+        },
+        {
+            description: 'a file outside the project',
+            body: { file: '../outside.backend.ts', exportName: 'add' },
+            statusCode: 400,
+            error: '"../outside.backend.ts" is not a .backend.ts, .tsx, .js or .jsx file inside the project.',
+        },
+        {
+            description: 'a file that is not a backend file',
+            body: { file: 'helper.ts', exportName: 'add' },
+            statusCode: 400,
+            error: '"helper.ts" is not a .backend.ts, .tsx, .js or .jsx file inside the project.',
+        },
+        {
+            description: 'an empty export name',
+            body: { file: 'runByFile.backend.ts', exportName: '' },
+            statusCode: 400,
+            error: 'Missing or invalid file or exportName',
+        },
+    ])(
+        'Should refuse to run $description by file',
+        async ({ body, statusCode, error, exports }) => {
+            nock.cleanAll();
+            const req = createMockRequest('/__dd/executeAction', { ...body, args: [] });
+            const res = createMockResponse();
+
+            server.middlewares(req, res, jest.fn());
+            await res.done;
+
+            expect(JSON.parse(res.getBody())).toEqual({
+                success: false,
+                error,
+                ...(exports && { exports }),
+            });
+            expect(res.statusCode).toBe(statusCode);
+        },
+    );
+
     // Uses noSdkFunc since every other function here already has a warm moduleGraph node from
     // an earlier test, which would mask this invariant: on a cold entry, Vite only registers
     // the node under its fully-resolved (suffixed) id, not the bare path.
