@@ -3,12 +3,13 @@
 // Copyright 2019-Present Datadog, Inc.
 
 import { existsSync, outputFile, rm } from '@dd/core/helpers/fs';
+import { SYMBOL_TABLE_PATH_ENV } from '@dd/live-debugger-plugin/constants';
 import { ROOT } from '@dd/tools/constants';
 import path from 'path';
 
 import {
-    assertFileExtensionInstrumented,
     assertLiveDebuggerBuildOutput,
+    assertSymbolsIncludeFileExtension,
 } from '../assertions/live-debugger';
 import { getTargetCommandEnvironment } from '../environment';
 import { readFiles, readJsonObject, restoreSnapshots } from '../files';
@@ -21,6 +22,7 @@ import type {
     CommandSpec,
     TargetSetupContext,
 } from '../types';
+import { INSTRUMENTED_VARIANTS } from '../types';
 import {
     assertViteArtifacts,
     getCanaryViteConfig,
@@ -54,6 +56,10 @@ const PUBLIC_OUTPUT_DIR_ENV = 'VITE_RUBY_PUBLIC_OUTPUT_DIR';
 const PUBLIC_OUTPUT_DIR = 'vite';
 // Chatwoot's .gitignore covers `/public/vite*`.
 const CANARY_PUBLIC_DIRECTORY = 'public/vite-live-debugger-canary';
+// Written next to each instrumented variant's output directory: Live Debugger
+// refuses to write its symbols inside the output directory, and the canary
+// doesn't measure them there.
+const SYMBOLS_FILE = 'live-debugger-symbols.json';
 
 // vite-plugin-ruby takes its mode from RAILS_ENV before Vite's own. Chatwoot
 // builds its production assets with RAILS_ENV=production.
@@ -61,6 +67,11 @@ const RAILS_ENV = 'production';
 
 const getPublicDirectory = (variant: CanaryVariant): string => {
     return `${CANARY_PUBLIC_DIRECTORY}/${PHASE_ID}/${variant}`;
+};
+
+const getSymbolsPath = (root: string, variant: CanaryVariant): string => {
+    const publicDirectory = getPublicDirectory(variant);
+    return path.resolve(root, publicDirectory, SYMBOLS_FILE);
 };
 
 const getArtifactSpec = (root: string, variant: CanaryVariant): ArtifactSpec => {
@@ -72,6 +83,9 @@ const getArtifactSpec = (root: string, variant: CanaryVariant): ArtifactSpec => 
 };
 
 const getBuildCommand = (root: string, variant: CanaryVariant): CommandSpec => {
+    // Only instrumented builds run Live Debugger, so only they write symbols.
+    const symbolsEnvironment =
+        variant === 'control' ? {} : { [SYMBOL_TABLE_PATH_ENV]: getSymbolsPath(root, variant) };
     return {
         command: 'pnpm',
         args: ['exec', 'vite', 'build', '--config', CANARY_CONFIG, '--emptyOutDir'],
@@ -81,20 +95,19 @@ const getBuildCommand = (root: string, variant: CanaryVariant): CommandSpec => {
             RAILS_ENV,
             [PUBLIC_DIR_ENV]: getPublicDirectory(variant),
             [PUBLIC_OUTPUT_DIR_ENV]: PUBLIC_OUTPUT_DIR,
+            ...symbolsEnvironment,
         },
         label: `${PHASE_ID} ${variant} build`,
     };
 };
 
-const assertChatwootArtifacts = async (
-    filePaths: string[],
-    variant: CanaryVariant,
-): Promise<void> => {
-    await assertViteArtifacts(filePaths, variant);
-    await assertFileExtensionInstrumented(filePaths, variant, VUE_FILE_EXTENSION);
-};
+export const createChatwootPhase = (root: string): CanaryPhase => {
+    const assertArtifacts = async (filePaths: string[], variant: CanaryVariant): Promise<void> => {
+        await assertViteArtifacts(filePaths, variant);
+        const symbolsPath = getSymbolsPath(root, variant);
+        await assertSymbolsIncludeFileExtension(symbolsPath, variant, VUE_FILE_EXTENSION);
+    };
 
-export const createChatwootPhase = (): CanaryPhase => {
     return {
         id: PHASE_ID,
         buildTool: 'vite',
@@ -102,7 +115,7 @@ export const createChatwootPhase = (): CanaryPhase => {
         getArtifactSpec,
         getBuildCommand,
         assertBuildOutput: assertLiveDebuggerBuildOutput,
-        assertArtifacts: assertChatwootArtifacts,
+        assertArtifacts,
     };
 };
 
@@ -195,6 +208,12 @@ const setupChatwoot = async (context: TargetSetupContext): Promise<void> => {
         additionalFileExtensions: [VUE_FILE_EXTENSION],
     });
     await outputFile(canaryConfigPath, `${canaryConfig}\n`);
+
+    // Symbols left by an earlier run must not pass for this run's.
+    for (const variant of INSTRUMENTED_VARIANTS) {
+        const symbolsPath = getSymbolsPath(root, variant);
+        await rm(symbolsPath);
+    }
 };
 
 export const chatwootTarget: CanaryTarget = {
@@ -204,7 +223,7 @@ export const chatwootTarget: CanaryTarget = {
         branch: 'develop',
     },
     getDefaultRoot: () => path.resolve(ROOT, '../chatwoot'),
-    getPhases: () => [createChatwootPhase()],
+    getPhases: (root) => [createChatwootPhase(root)],
     install: installChatwoot,
     preflight: preflightChatwoot,
     setup: setupChatwoot,

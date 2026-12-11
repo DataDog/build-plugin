@@ -2,19 +2,39 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
-import { outputFile, rm } from '@dd/core/helpers/fs';
+import { outputFile, outputJson, rm } from '@dd/core/helpers/fs';
+import type { SymbolTablePayload } from '@dd/live-debugger-plugin/symbol-table/serialize';
+import { serializeSymbolTable } from '@dd/live-debugger-plugin/symbol-table/serialize';
+import type { SymbolTableEntry } from '@dd/live-debugger-plugin/symbol-table/types';
 import os from 'os';
 import path from 'path';
 
-import type { CommandResult } from '../types';
+import type { CanaryVariant, CommandResult } from '../types';
 
 import {
-    assertFileExtensionInstrumented,
     assertLiveDebuggerArtifacts,
     assertLiveDebuggerBuildOutput,
+    assertSymbolsIncludeFileExtension,
 } from './live-debugger';
 
 const TEST_ROOT = path.resolve(os.tmpdir(), `build-plugins-canary-live-debugger-${process.pid}`);
+
+// Symbols as Live Debugger writes them, with a function in each source file.
+const getSymbols = (sourceFiles: string[]): SymbolTablePayload => {
+    const entries = sourceFiles.map((sourceFile, index): SymbolTableEntry => {
+        return {
+            key: `${sourceFile};${index}`,
+            functionId: `functionId${index}`,
+            name: 'total',
+            sourceFile,
+            start: { line: 1, column: 0 },
+            end: { line: 3, column: 0 },
+            parentKey: undefined,
+        };
+    });
+    const table = { entries, chunkDebugIds: undefined, fileChunkDebugIds: undefined };
+    return serializeSymbolTable(table, undefined);
+};
 
 const resultWithOutput = (output: string): CommandResult => {
     return {
@@ -81,29 +101,74 @@ describe('Live Debugger canary assertions', () => {
         ).resolves.toBeUndefined();
     });
 
-    test('should require an instrumented function from a file with the extension', async () => {
+    const writeSymbolsFile = async (
+        symbols: SymbolTablePayload | { scopes: string } | undefined,
+    ): Promise<string> => {
+        const symbolsPath = path.resolve(TEST_ROOT, 'symbols.json');
         await rm(TEST_ROOT);
-        const scriptPath = path.resolve(TEST_ROOT, 'script.js');
-        const componentPath = path.resolve(TEST_ROOT, 'component.js');
-        // Minifiers can change the quotes around the function ID.
-        await outputFile(
-            scriptPath,
-            'let $dd_p = globalThis.$dd_probes !== void 0 && $dd_probes("src/Cart.vue.js;total");',
-        );
-        // Live Debugger matches extensions case-insensitively.
-        await outputFile(
-            componentPath,
-            'let $dd_p = globalThis.$dd_probes !== void 0 && $dd_probes("src/Cart.VUE;total");',
-        );
+        if (symbols) {
+            await outputJson(symbolsPath, symbols);
+        }
+        return symbolsPath;
+    };
 
-        await expect(
-            assertFileExtensionInstrumented([scriptPath], 'all-functions', '.vue'),
-        ).rejects.toThrow('contains no function from a .vue file');
-        await expect(
-            assertFileExtensionInstrumented([scriptPath, componentPath], 'all-functions', '.vue'),
-        ).resolves.toBeUndefined();
-        await expect(
-            assertFileExtensionInstrumented([scriptPath], 'control', '.vue'),
-        ).resolves.toBeUndefined();
+    const acceptedSymbolsCases: {
+        description: string;
+        variant: CanaryVariant;
+        symbols: SymbolTablePayload | undefined;
+    }[] = [
+        {
+            description: 'accept symbols with a function from a .vue file',
+            variant: 'named-only',
+            symbols: getSymbols(['src/format.js', 'src/Cart.vue']),
+        },
+        {
+            description: 'match the extension case-insensitively, as Live Debugger does',
+            variant: 'all-functions',
+            symbols: getSymbols(['src/Cart.VUE']),
+        },
+        {
+            description: 'skip the control build, which writes no symbols',
+            variant: 'control',
+            symbols: undefined,
+        },
+    ];
+
+    test.each(acceptedSymbolsCases)('should $description', async ({ variant, symbols }) => {
+        const symbolsPath = await writeSymbolsFile(symbols);
+
+        const assertion = assertSymbolsIncludeFileExtension(symbolsPath, variant, '.vue');
+
+        await expect(assertion).resolves.toBeUndefined();
+    });
+
+    const rejectedSymbolsCases: {
+        description: string;
+        symbols: SymbolTablePayload | { scopes: string } | undefined;
+        error: string;
+    }[] = [
+        {
+            description: 'reject symbols without a function from a .vue file',
+            symbols: getSymbols(['src/format.js', 'src/Cart.vue.js']),
+            error: 'contain no function from a .vue file',
+        },
+        {
+            description: 'reject an instrumented build that wrote no symbols',
+            symbols: undefined,
+            error: 'did not write Live Debugger symbols',
+        },
+        {
+            description: 'reject symbols in an unknown format',
+            symbols: { scopes: 'src/Cart.vue' },
+            error: 'does not contain a list of scopes',
+        },
+    ];
+
+    test.each(rejectedSymbolsCases)('should $description', async ({ symbols, error }) => {
+        const symbolsPath = await writeSymbolsFile(symbols);
+
+        const assertion = assertSymbolsIncludeFileExtension(symbolsPath, 'named-only', '.vue');
+
+        await expect(assertion).rejects.toThrow(error);
     });
 });
