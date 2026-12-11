@@ -920,9 +920,10 @@ function getDerivedConstructorForLexicalThis(
  * Where `this` is known to be `undefined`, `void 0` is passed instead. An injected `this` at the
  * top level of a module makes Rollup warn THIS_IS_UNDEFINED. Where Rollup can't map the
  * warning's position in injected code back to the source, it also warns SOURCEMAP_ERROR. Vite
- * hides the first warning but shows the second. In the body of a TypeScript namespace or enum,
- * which TypeScript compiles into a function called without a receiver, esbuild rejects `this`
- * as an error. Unlike `undefined`, `void 0` can't refer to a local variable.
+ * hides the first warning but shows the second. `void 0` is also passed where esbuild rejects
+ * `this` as an error: in the body of a TypeScript namespace or enum, which TypeScript compiles
+ * into a function called without a receiver, and in the parameters of a function there. Unlike
+ * `undefined`, `void 0` can't refer to a local variable.
  */
 function getReceiverArg(useThisAlias: boolean, hasUndefinedThis: boolean): string {
     if (useThisAlias) {
