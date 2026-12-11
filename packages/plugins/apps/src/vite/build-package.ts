@@ -42,6 +42,7 @@ function buildManifest(
         functions[encodeQueryName(func)] = {
             allowedConnectionIds: [...func.allowedConnectionIds],
             ...labelFields,
+            ...func.triggerConfig,
         };
     }
 
