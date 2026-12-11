@@ -6,6 +6,7 @@ import { parse } from '@babel/parser';
 import type { ParserPlugin } from '@babel/parser';
 import { countAnnotatedCalls } from '@dd/tests/_jest/helpers/transformInvariants';
 import { originalPositionFor, TraceMap } from '@jridgewell/trace-mapping';
+import { transformSync } from 'esbuild';
 import { runInNewContext } from 'vm';
 
 import { hashFunctionId } from './functionId';
@@ -310,6 +311,14 @@ describe('transformCode', () => {
             const matches = code.matchAll(RECEIVER_PATTERN);
             return Array.from(matches, (match) => match.slice(1).find(Boolean));
         };
+        // Compile the code as esbuild compiles TypeScript. Unlike Babel's parser, it rejects
+        // `this` in the body of a TypeScript namespace or enum.
+        const compileWithEsbuild = (code: string) => {
+            return transformSync(code, {
+                loader: 'ts',
+                tsconfigRaw: { compilerOptions: { experimentalDecorators: true } },
+            });
+        };
 
         const cases = [
             {
@@ -393,6 +402,62 @@ describe('transformCode', () => {
                 hasUndefinedTopLevelThis: true,
                 expected: '$dd_t',
             },
+            // esbuild builds, which leave hasUndefinedTopLevelThis off, reject `this` in
+            // TypeScript namespace and enum bodies.
+            {
+                description: 'pass void 0 for an arrow in a TypeScript namespace',
+                code: 'export namespace Cursor { export const update = (value: number): void => { render(value); }; }',
+                hasUndefinedTopLevelThis: false,
+                expected: 'void 0',
+            },
+            {
+                description: 'pass void 0 for arrows nested in an arrow in a namespace',
+                code: 'namespace N { export const add = (a: number) => (b: number) => a + b; }',
+                hasUndefinedTopLevelThis: false,
+                expected: 'void 0',
+            },
+            {
+                description: 'pass void 0 for an arrow in a namespace with a dotted name',
+                code: 'namespace A.B { export const double = (x: number) => x * 2; }',
+                hasUndefinedTopLevelThis: false,
+                expected: 'void 0',
+            },
+            {
+                description: 'pass void 0 for an arrow in a namespace declared with module',
+                code: 'module M { export const double = (x: number) => x * 2; }',
+                hasUndefinedTopLevelThis: false,
+                expected: 'void 0',
+            },
+            {
+                description: 'pass void 0 for an arrow in an enum member',
+                code: 'enum E { A = (() => 1)() }',
+                hasUndefinedTopLevelThis: false,
+                expected: 'void 0',
+            },
+            {
+                description: 'pass void 0 for an arrow in a member decorator in a namespace',
+                code: 'namespace N { export class C { @Type(() => Number) count = 0; } }',
+                hasUndefinedTopLevelThis: false,
+                expected: 'void 0',
+            },
+            {
+                description: 'pass void 0 for an arrow in a computed member key in a namespace',
+                code: "namespace N { export class C { [key(() => 'k')] = 0; } }",
+                hasUndefinedTopLevelThis: false,
+                expected: 'void 0',
+            },
+            {
+                description: 'pass this for a function in a namespace and the arrow in it',
+                code: 'namespace N { export function make() { return (x: number) => x * 2; } }',
+                hasUndefinedTopLevelThis: false,
+                expected: 'this',
+            },
+            {
+                description: 'pass this for an arrow in a class field in a namespace',
+                code: 'namespace N { export class C { handler = (x: number) => x * 2; } }',
+                hasUndefinedTopLevelThis: false,
+                expected: 'this',
+            },
         ];
 
         test.each(cases)('should $description', ({ code, hasUndefinedTopLevelThis, expected }) => {
@@ -406,11 +471,35 @@ describe('transformCode', () => {
             const receivers = getReceivers(result.code);
             const distinctReceivers = new Set(receivers);
 
-            expect(validateSyntax(result.code, BASE_OPTIONS.filePath)).toBeNull();
+            expect(() => compileWithEsbuild(result.code)).not.toThrow();
             expect(result.instrumentedCount).toBeGreaterThan(0);
             expect(receivers).toHaveLength(hookCalls.length);
             expect(distinctReceivers).toEqual(new Set([expected]));
         });
+
+        // A method binds `this` in its parameters and body, but not in its key or decorators.
+        const methodCases = [
+            {
+                description: 'a parameter decorator',
+                code: 'namespace N { export class C { m(@Inject(() => X) x: X) { return x; } } }',
+            },
+            {
+                description: 'a computed method key',
+                code: "namespace N { export const o = { [key(() => 'k')]() { return 1; } }; }",
+            },
+        ];
+
+        test.each(methodCases)(
+            'should pass void 0 for an arrow in $description in a namespace, and this for the method',
+            ({ code }) => {
+                const result = transformCode({ ...BASE_OPTIONS, code });
+                const receivers = getReceivers(result.code);
+
+                expect(() => compileWithEsbuild(result.code)).not.toThrow();
+                expect(result.instrumentedCount).toBe(2);
+                expect(new Set(receivers)).toEqual(new Set(['void 0', 'this']));
+            },
+        );
     });
 
     describe('nested functions', () => {

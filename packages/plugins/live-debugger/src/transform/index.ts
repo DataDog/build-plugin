@@ -413,8 +413,10 @@ export function transformCode(options: TransformOptions): TransformResult {
                             constructorPath.node.body.start!,
                         );
                     }
+                    const thisSource = getThisSource(path, babelTypes);
                     const hasUndefinedThis =
-                        hasUndefinedModuleThis && inheritsTopLevelThis(path, babelTypes);
+                        thisSource === 'namespace-or-enum' ||
+                        (thisSource === 'top-level' && hasUndefinedModuleThis);
                     const receiverArg = getReceiverArg(useThisAlias, hasUndefinedThis);
 
                     const returns: ReturnInfo[] = [];
@@ -918,8 +920,9 @@ function getDerivedConstructorForLexicalThis(
  * Where `this` is known to be `undefined`, `void 0` is passed instead. An injected `this` at the
  * top level of a module makes Rollup warn THIS_IS_UNDEFINED. Where Rollup can't map the
  * warning's position in injected code back to the source, it also warns SOURCEMAP_ERROR. Vite
- * hides the first warning but shows the second. Unlike `undefined`, `void 0` can't refer to a
- * local variable.
+ * hides the first warning but shows the second. In the body of a TypeScript namespace or enum,
+ * which TypeScript compiles into a function called without a receiver, esbuild rejects `this`
+ * as an error. Unlike `undefined`, `void 0` can't refer to a local variable.
  */
 function getReceiverArg(useThisAlias: boolean, hasUndefinedThis: boolean): string {
     if (useThisAlias) {
@@ -932,38 +935,75 @@ function getReceiverArg(useThisAlias: boolean, hasUndefinedThis: boolean): strin
 }
 
 /**
- * Whether the function is an arrow function whose `this` is the file's top-level `this`,
- * inherited through any arrow functions around it.
- *
- * A class body counts as binding `this`, as its field initializers and static blocks do. That
- * keeps `this` in arrows in computed member keys and member decorators, which don't bind it, so
- * they may still get the warning.
+ * Where a function's `this` comes from. Arrow functions inherit it from the code around them.
+ * - 'bound': the function binds it, or a function or class around it does.
+ * - 'top-level': the file's top-level `this`.
+ * - 'namespace-or-enum': the body of a TypeScript namespace or enum.
  */
-function inheritsTopLevelThis(
+type ThisSource = 'bound' | 'top-level' | 'namespace-or-enum';
+
+function getThisSource(
     path: BabelPath<BabelTypes.Function>,
     typesModule: BabelTypesModule,
-): boolean {
+): ThisSource {
     if (!typesModule.isArrowFunctionExpression(path.node)) {
-        return false;
+        return 'bound';
     }
 
+    let child: BabelTypes.Node = path.node;
+    // Decorators get the `this` around their class, even on parameters of a method.
+    let isInDecorator = false;
     let current = path.parentPath;
     while (current) {
         const node = current.node;
         if (typesModule.isProgram(node)) {
-            return true;
+            return 'top-level';
         }
-        if (typesModule.isClassBody(node)) {
-            return false;
+        if (typesModule.isTSModuleDeclaration(node) || typesModule.isTSEnumDeclaration(node)) {
+            return 'namespace-or-enum';
         }
-        if (typesModule.isFunction(node) && !typesModule.isArrowFunctionExpression(node)) {
-            return false;
+        if (typesModule.isDecorator(node)) {
+            isInDecorator = true;
+        } else if (isInDecorator) {
+            isInDecorator = !typesModule.isClass(node);
+        } else if (bindsThisFor(node, child, typesModule)) {
+            return 'bound';
         }
 
+        child = node;
         current = current.parentPath;
     }
 
-    return false;
+    return 'bound';
+}
+
+/**
+ * Whether the node binds the `this` of the code in its child node.
+ *
+ * A function that isn't an arrow binds it in its parameters and body, and a class in its field
+ * initializers and static blocks. Computed member keys and the `extends` clause get the `this`
+ * around the class.
+ */
+function bindsThisFor(
+    node: BabelTypes.Node,
+    child: BabelTypes.Node,
+    typesModule: BabelTypesModule,
+): boolean {
+    if (typesModule.isFunction(node)) {
+        return (
+            !typesModule.isArrowFunctionExpression(node) &&
+            (node.body === child || node.params.some((param) => param === child))
+        );
+    }
+    if (
+        typesModule.isClassProperty(node) ||
+        typesModule.isClassPrivateProperty(node) ||
+        typesModule.isClassAccessorProperty(node)
+    ) {
+        return node.value === child;
+    }
+
+    return typesModule.isStaticBlock(node);
 }
 
 function isSuperCallExpression(
