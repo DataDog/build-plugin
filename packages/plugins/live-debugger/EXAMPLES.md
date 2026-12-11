@@ -9,7 +9,7 @@ A few conventions used throughout:
 -   The injected globals (`$dd_probes`, `$dd_entry`, `$dd_return`, `$dd_throw`, and `$dd_catch` with [Exception Replay](#exception-replay)) are provided by the Browser Debugger SDK at runtime — see [Runtime requirements](./README.md#runtime-requirements).
 -   `$dd_probes` and `$dd_catch` get the function's ID (see [Function IDs](#function-ids)).
 -   The per-function locals carry a numeric suffix (`$dd_p0`, `$dd_rv0`); the index increments for each instrumented function in a file.
--   The captured-arguments object literal (e.g. `{a, b}`) is passed to `$dd_entry`, and is only emitted when the function has parameters. The SDK keeps the arguments and `this` it got at entry, so the exit hooks only get the arguments again when the function may reassign a parameter (see [Reassigned parameters](#reassigned-parameters)). The object is built lazily — inside the `if (probe)` / `probe ? ` guards — so dormant calls allocate nothing.
+-   The captured-arguments object literal (e.g. `{a, b}`) is passed to `$dd_entry` when the function has parameters, and is built lazily inside the active-probe guard so dormant calls allocate nothing. Exit hooks only receive arguments again when a parameter may be reassigned (see [Reassigned parameters](#reassigned-parameters)).
 -   Indentation below is reformatted for readability; the real output preserves the original source layout.
 
 ## Table of content <!-- #omit in toc -->
@@ -479,7 +479,7 @@ export const double = (x) => x * 2;
 
 // After
 export const double = (x) => {
-    let $dd_p0 = globalThis.$dd_probes && $dd_probes('src/utils.js;double');
+    let $dd_p0 = globalThis.$dd_probes && $dd_probes('UrJikCJEKfGd');
     try {
         if ($dd_p0) $dd_p0 = $dd_entry($dd_p0, void 0, {x});
         const $dd_rv0 = x * 2;
