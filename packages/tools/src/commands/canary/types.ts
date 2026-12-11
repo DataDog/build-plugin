@@ -153,6 +153,8 @@ export type CanaryFailure = {
 //   in the last few days, so Live Debugger wasn't evaluated. It clears by itself;
 //   CI doesn't alert on it;
 // - interrupted: the run was stopped before it finished.
+// Readers of report.json check these values, so adding one means bumping
+// CanaryReport's schemaVersion.
 export type FailureKind = 'plugin' | 'target' | 'registry' | 'interrupted';
 
 // Where an alert about a failed run is written, and the CI links it includes.
@@ -174,6 +176,11 @@ export type RuntimeReport = {
 };
 
 export type CanaryReport = {
+    // Bump only for a change that can break a reader of report.json: removing or
+    // renaming a field, changing its type, unit or meaning, or adding a value that
+    // readers check, such as a new FailureKind. Readers reject versions they don't
+    // know but ignore fields they don't read, so every bump breaks them until they're
+    // updated, and adding a field or a section doesn't bump it.
     schemaVersion: 5;
     status: 'passed' | 'failed';
     failureKind: FailureKind | null;
