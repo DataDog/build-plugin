@@ -4,10 +4,10 @@
 
 /* eslint-disable no-await-in-loop */
 
+import { realpath } from '@dd/core/helpers/fs';
 import { formatDuration } from '@dd/core/helpers/strings';
 import type { AuthOptionsWithDefaults, Logger } from '@dd/core/types';
 import { randomUUID } from 'crypto';
-import { realpath } from 'fs/promises';
 import type { IncomingMessage, ServerResponse } from 'http';
 import path from 'path';
 import type { build } from 'vite';
