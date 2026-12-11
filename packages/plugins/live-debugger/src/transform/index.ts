@@ -952,9 +952,6 @@ function getThisSource(
     }
 
     let child: BabelTypes.Node = path.node;
-    // Decorators get the `this` around the class they decorate, even on parameters of a method.
-    // Babel's legacy decorators can also decorate the members of an object literal.
-    let isInDecorator = false;
     // Parameters get the `this` of their function, but esbuild rejects it there wherever it
     // rejects it around the function.
     let isInParameters = false;
@@ -967,11 +964,7 @@ function getThisSource(
         if (typesModule.isTSModuleDeclaration(node) || typesModule.isTSEnumDeclaration(node)) {
             return 'namespace-or-enum';
         }
-        if (typesModule.isDecorator(node)) {
-            isInDecorator = true;
-        } else if (isInDecorator) {
-            isInDecorator = !typesModule.isClass(node) && !typesModule.isObjectExpression(node);
-        } else if (isParameterOf(node, child, typesModule)) {
+        if (isParameterOf(node, child, typesModule)) {
             isInParameters = true;
         } else if (bindsThisFor(node, child, typesModule)) {
             return 'bound';
@@ -1000,7 +993,8 @@ function isParameterOf(
  * Whether the node binds the `this` of the code in its child node, apart from parameters.
  *
  * A function that isn't an arrow binds it in its body, and a class in its field initializers and
- * static blocks. Computed member keys and the `extends` clause get the `this` around the class.
+ * static blocks. Computed member keys, member decorators and the `extends` clause get the `this`
+ * around the class.
  */
 function bindsThisFor(
     node: BabelTypes.Node,
