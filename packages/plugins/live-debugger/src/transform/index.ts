@@ -14,7 +14,7 @@ import type { DecoratorSyntax, FunctionKind } from '../types';
 
 import type { BabelPath, BabelTypesModule } from './babel-path.types';
 import { resolveCjsDefaultExport } from './cjs-interop';
-import { getFunctionIdPath } from './functionIdPath';
+import { getFunctionIdPath, stripQuery } from './functionIdPath';
 import { createFunctionIdGenerator, getFunctionName, hashFunctionId } from './functionId';
 import type { ReadableFunctionIds } from './functionId';
 import { canInstrumentFunction, shouldSkipFunction } from './instrumentation';
@@ -222,18 +222,36 @@ export interface TransformOptions {
     hasUndefinedTopLevelThis: boolean;
 }
 
+// TypeScript files, which can't contain JSX. In them, `<number>value` is a type assertion, where
+// the JSX grammar reads the start of an element.
+const TYPESCRIPT_WITHOUT_JSX_PATTERN = /\.[cm]?ts$/i;
+
+// Standard syntax that Babel 7.24 only parses with a plugin: `using` declarations, import
+// attributes and `accessor` fields, which TypeScript also allows without decorators. Later
+// versions parse the first two by default.
+const STANDARD_SYNTAX_PLUGINS: ParserPlugin[] = [
+    'explicitResourceManagement',
+    'importAttributes',
+    'decoratorAutoAccessors',
+];
+
 /**
- * Build the Babel parser plugin list. Decorators are opt-in per proposal
+ * Build the Babel parser plugin list for a module. Decorators are opt-in per proposal
  * because Babel cannot enable the legacy and Stage 3 grammars simultaneously.
  */
-function getParserPlugins(decorators: DecoratorSyntax): ParserPlugin[] {
-    if (decorators === 'modern') {
-        // TC39 Stage 3 decorators, including `accessor` auto-accessor fields.
-        return ['jsx', 'typescript', 'decorators', 'decoratorAutoAccessors'];
-    }
+function getParserPlugins(decorators: DecoratorSyntax, filePath: string): ParserPlugin[] {
+    // Other files get both grammars: JavaScript files can contain JSX, and TypeScript can come
+    // under other names, such as the script of a Vue component.
+    const moduleFile = stripQuery(filePath);
+    const languagePlugins: ParserPlugin[] = TYPESCRIPT_WITHOUT_JSX_PATTERN.test(moduleFile)
+        ? ['typescript']
+        : ['jsx', 'typescript'];
+    // TC39 Stage 3 decorators, or TypeScript's `experimentalDecorators` grammar, which also
+    // allows parameter decorators.
+    const decoratorsPlugin: ParserPlugin =
+        decorators === 'modern' ? 'decorators' : 'decorators-legacy';
 
-    // TypeScript's `experimentalDecorators` grammar (also allows parameter decorators).
-    return ['jsx', 'typescript', 'decorators-legacy'];
+    return [...languagePlugins, decoratorsPlugin, ...STANDARD_SYNTAX_PLUGINS];
 }
 
 export interface TransformResult {
@@ -301,7 +319,7 @@ export function transformCode(options: TransformOptions): TransformResult {
     getTransformRuntime();
     const ast = parse(code, {
         sourceType: 'unambiguous',
-        plugins: getParserPlugins(decorators),
+        plugins: getParserPlugins(decorators, filePath),
         sourceFilename: filePath,
     });
 
@@ -416,6 +434,7 @@ export function transformCode(options: TransformOptions): TransformResult {
                     const thisSource = getThisSource(path, babelTypes);
                     const hasUndefinedThis =
                         thisSource === 'namespace-or-enum' ||
+                        thisSource === 'derived-constructor-parameters' ||
                         (thisSource === 'top-level' && hasUndefinedModuleThis);
                     const receiverArg = getReceiverArg(useThisAlias, hasUndefinedThis);
 
@@ -875,6 +894,10 @@ function getDerivedConstructor(
     return undefined;
 }
 
+/**
+ * The derived constructor whose `this` an arrow function reads through the `$dd_t` alias the
+ * constructor's body declares. Arrows in its parameters can't see the alias; see getThisSource.
+ */
 function getDerivedConstructorForLexicalThis(
     path: BabelPath,
     typesModule: BabelTypesModule,
@@ -883,11 +906,12 @@ function getDerivedConstructorForLexicalThis(
         return undefined;
     }
 
+    let child: BabelTypes.Node = path.node;
     let current = path.parentPath;
     while (current) {
         const node = current.node;
         if (typesModule.isClassMethod(node) && node.kind === 'constructor') {
-            if (!isDerivedClassMethod(current, typesModule)) {
+            if (!isDerivedClassMethod(current, typesModule) || node.body !== child) {
                 return undefined;
             }
 
@@ -901,6 +925,7 @@ function getDerivedConstructorForLexicalThis(
 
         if (typesModule.isFunction(node)) {
             if (typesModule.isArrowFunctionExpression(node)) {
+                child = node;
                 current = current.parentPath;
                 continue;
             }
@@ -908,6 +933,7 @@ function getDerivedConstructorForLexicalThis(
             return undefined;
         }
 
+        child = node;
         current = current.parentPath;
     }
 
@@ -922,8 +948,10 @@ function getDerivedConstructorForLexicalThis(
  * warning's position in injected code back to the source, it also warns SOURCEMAP_ERROR. Vite
  * hides the first warning but shows the second. `void 0` is also passed where esbuild rejects
  * `this` as an error: in the body of a TypeScript namespace or enum, which TypeScript compiles
- * into a function called without a receiver, and in the parameters of a function there. Unlike
- * `undefined`, `void 0` can't refer to a local variable.
+ * into a function called without a receiver, and in the parameters of a function there. It's
+ * passed in the parameters of a derived constructor too, where reading `this` throws until
+ * `super()` returns, so arrows there don't report their receiver even when they run later.
+ * Unlike `undefined`, `void 0` can't refer to a local variable.
  */
 function getReceiverArg(useThisAlias: boolean, hasUndefinedThis: boolean): string {
     if (useThisAlias) {
@@ -941,8 +969,11 @@ function getReceiverArg(useThisAlias: boolean, hasUndefinedThis: boolean): strin
  * - 'top-level': the file's top-level `this`.
  * - 'namespace-or-enum': the body of a TypeScript namespace or enum, where esbuild rejects
  *   `this`. That includes the parameters of a function there, though they get its `this`.
+ * - 'derived-constructor-parameters': the parameters of a derived constructor. Reading `this`
+ *   there throws until `super()` returns, and the `$dd_t` alias its body declares for arrows in
+ *   it is out of scope.
  */
-type ThisSource = 'bound' | 'top-level' | 'namespace-or-enum';
+type ThisSource = 'bound' | 'top-level' | 'namespace-or-enum' | 'derived-constructor-parameters';
 
 function getThisSource(
     path: BabelPath<BabelTypes.Function>,
@@ -966,6 +997,15 @@ function getThisSource(
             return 'namespace-or-enum';
         }
         if (isParameterOf(node, child, typesModule)) {
+            // An arrow in the parameters of a function there gets the function's `this` instead.
+            if (
+                !isInParameters &&
+                typesModule.isClassMethod(node) &&
+                node.kind === 'constructor' &&
+                isDerivedClassMethod(current, typesModule)
+            ) {
+                return 'derived-constructor-parameters';
+            }
             isInParameters = true;
         } else if (bindsThisFor(node, child, typesModule)) {
             return 'bound';

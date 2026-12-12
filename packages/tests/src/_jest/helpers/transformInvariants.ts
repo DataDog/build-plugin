@@ -4,7 +4,10 @@
 
 import { parse } from '@babel/parser';
 import { isCallExpression, isNewExpression, traverseFast } from '@babel/types';
+import { transformSync } from 'esbuild';
+import type { Loader, Message, TransformFailure, TransformOptions } from 'esbuild';
 import { Linter } from 'eslint';
+import path from 'path';
 
 // Checks that instrumentation leaves the behavior of the code it instruments intact,
 // on top of producing valid JavaScript. They compare the code before and after a
@@ -103,4 +106,96 @@ export const annotateCalls = (code: string): string => {
         annotated = `${annotated.slice(0, start)}/* @__PURE__ */ ${annotated.slice(start)}`;
     }
     return annotated;
+};
+
+// The loader unplugin gives esbuild for the code a plugin returns, by file extension.
+const ESBUILD_LOADERS: Record<string, Loader> = {
+    '.js': 'js',
+    '.mjs': 'js',
+    '.cjs': 'js',
+    '.jsx': 'jsx',
+    '.ts': 'ts',
+    '.mts': 'ts',
+    '.cts': 'ts',
+    '.tsx': 'tsx',
+};
+const MAX_LINE_TEXT_LENGTH = 200;
+
+export interface EsbuildCompileOptions {
+    // The module the code comes from, whose extension decides how esbuild reads the code.
+    filePath: string;
+    experimentalDecorators: boolean;
+}
+
+// Returns the options esbuild builds a module with: the loader for its extension, and the
+// decorators of the project's tsconfig.
+export const getEsbuildTransformOptions = (options: EsbuildCompileOptions): TransformOptions => {
+    const [moduleFile] = options.filePath.split('?');
+    const extension = path.extname(moduleFile).toLowerCase();
+    return {
+        loader: ESBUILD_LOADERS[extension] ?? 'js',
+        sourcefile: options.filePath,
+        tsconfigRaw: {
+            compilerOptions: { experimentalDecorators: options.experimentalDecorators },
+        },
+        logLevel: 'silent',
+    };
+};
+
+// esbuild's errors can come from another realm than the test's, which fails `instanceof Error`.
+const isTransformFailure = (error: unknown): error is TransformFailure => {
+    return typeof error === 'object' && error !== null && 'errors' in error && 'warnings' in error;
+};
+
+interface EsbuildMessages {
+    errors: Message[];
+    warnings: Message[];
+}
+
+const compileWithEsbuild = (code: string, options: EsbuildCompileOptions): EsbuildMessages => {
+    const transformOptions = getEsbuildTransformOptions(options);
+    try {
+        const result = transformSync(code, transformOptions);
+        return { errors: [], warnings: result.warnings };
+    } catch (error) {
+        if (isTransformFailure(error)) {
+            return { errors: error.errors, warnings: error.warnings };
+        }
+        throw error;
+    }
+};
+
+const formatMessage = (message: Message): string => {
+    const lineText = message.location?.lineText.trim().slice(0, MAX_LINE_TEXT_LENGTH);
+    return lineText ? `${message.text} (${lineText})` : message.text;
+};
+
+// Returns the errors and warnings esbuild reports for `output` on top of the warnings it reports
+// for `input`. esbuild builds hand esbuild what a transform returns, TypeScript included, and
+// esbuild rejects code that Babel's parser accepts, such as `this` in a TypeScript namespace.
+// esbuild stops at an error, so `input` must build, or it could hide errors in `output`.
+export const getIntroducedEsbuildMessages = (
+    input: string,
+    output: string,
+    options: EsbuildCompileOptions,
+): string[] => {
+    const inputMessages = compileWithEsbuild(input, options);
+    if (inputMessages.errors.length > 0) {
+        const inputErrors = inputMessages.errors.map(formatMessage);
+        const errorList = inputErrors.join('; ');
+        throw new Error(`Cannot compare builds: esbuild can't build the input: ${errorList}`);
+    }
+
+    const unmatchedTexts = inputMessages.warnings.map((message) => message.text);
+    const outputMessages = compileWithEsbuild(output, options);
+    const introducedWarnings = outputMessages.warnings.filter((message) => {
+        const index = unmatchedTexts.indexOf(message.text);
+        if (index === -1) {
+            return true;
+        }
+        unmatchedTexts.splice(index, 1);
+        return false;
+    });
+    const introducedMessages = [...outputMessages.errors, ...introducedWarnings];
+    return introducedMessages.map(formatMessage);
 };

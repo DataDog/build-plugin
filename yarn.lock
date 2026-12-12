@@ -2142,6 +2142,9 @@ __metadata:
     "@babel/parser": "npm:7.24.5"
     "@babel/traverse": "npm:7.24.5"
     "@babel/types": "npm:7.24.5"
+    "@datadog/browser-core": "npm:6.26.0"
+    "@datadog/browser-rum": "npm:6.26.0"
+    "@datadog/browser-rum-core": "npm:6.26.0"
     "@dd/core": "workspace:*"
     "@jridgewell/remapping": "npm:2.3.5"
     "@jridgewell/trace-mapping": "npm:0.3.31"
@@ -2149,6 +2152,7 @@ __metadata:
     chalk: "npm:2.3.1"
     magic-string: "npm:0.30.21"
     picomatch: "npm:4.0.7"
+    rxjs: "npm:6.6.3"
     typescript: "npm:5.4.3"
   peerDependencies:
     "@babel/parser": ^7.24.5
@@ -10150,7 +10154,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"rxjs@npm:^6.3.3":
+"rxjs@npm:6.6.3, rxjs@npm:^6.3.3":
   version: 6.6.3
   resolution: "rxjs@npm:6.6.3"
   dependencies:
