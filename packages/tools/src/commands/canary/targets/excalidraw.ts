@@ -9,6 +9,7 @@ import path from 'path';
 import { assertLiveDebuggerBuildOutput } from '../assertions/live-debugger';
 import { getTargetCommandEnvironment } from '../environment';
 import { readFiles, readJsonObject, restoreSnapshots } from '../files';
+import { assertBundleArtifacts, getBuildEnvironment, hasDependency } from '../published-plugin';
 import { CanaryCommandError, runCheckedCommand } from '../runner';
 import { BLOCK_EXTERNAL_HOSTS_FLAG } from '../runtime';
 import type {
@@ -20,14 +21,7 @@ import type {
     RuntimeSpec,
     TargetSetupContext,
 } from '../types';
-import {
-    assertViteArtifacts,
-    getCanaryViteConfig,
-    getViteBuildEnvironment,
-    hasDependency,
-    packVitePlugin,
-    VITE_PACKAGE,
-} from '../vite-plugin';
+import { getCanaryViteConfig, packVitePlugin, VITE_PACKAGE } from '../vite-plugin';
 
 const TARGET_ID = 'excalidraw';
 const EXCALIDRAW_PACKAGE_NAME = 'excalidraw-monorepo';
@@ -114,7 +108,7 @@ const getBuildCommand = (root: string, variant: CanaryVariant): CommandSpec => {
             '--emptyOutDir',
         ],
         cwd: path.resolve(root, APP_DIRECTORY),
-        env: getViteBuildEnvironment(variant),
+        env: getBuildEnvironment(variant),
         label: `${PHASE_ID} ${variant} build`,
     };
 };
@@ -127,7 +121,7 @@ export const createExcalidrawPhase = (): CanaryPhase => {
         getArtifactSpec,
         getBuildCommand,
         assertBuildOutput: assertLiveDebuggerBuildOutput,
-        assertArtifacts: assertViteArtifacts,
+        assertArtifacts: assertBundleArtifacts,
         runtime: RUNTIME_SPEC,
     };
 };

@@ -72,18 +72,34 @@ export const assertLiveDebuggerArtifacts = async (
     );
 };
 
-// The files of a symbols dump, which has a top-level scope for each file with an
-// instrumented function.
+// The files of the functions in a symbol scope and the scopes it contains. A
+// function's scope has its function ID.
+const getFunctionSourceFiles = (scope: unknown): string[] => {
+    if (!isJsonObject(scope)) {
+        return [];
+    }
+
+    const nestedScopes: unknown[] = Array.isArray(scope.scopes) ? scope.scopes : [];
+    const nestedFiles = nestedScopes.flatMap(getFunctionSourceFiles);
+    const languageSpecifics = scope.language_specifics;
+    const functionId = isJsonObject(languageSpecifics) ? languageSpecifics.function_id : undefined;
+    const sourceFile = scope.source_file;
+    const isFunction =
+        scope.scope_type === 'FUNCTION' && typeof functionId === 'string' && functionId !== '';
+    return isFunction && typeof sourceFile === 'string'
+        ? [sourceFile, ...nestedFiles]
+        : nestedFiles;
+};
+
+// The files of the functions in a symbols dump, which has a top-level scope for
+// each file with an instrumented function, and a nested scope for each function.
 const getSymbolSourceFiles = (symbols: JsonObject, symbolsPath: string): string[] => {
     const { scopes } = symbols;
     if (!Array.isArray(scopes)) {
         throw new CanaryCommandError(`${symbolsPath} does not contain a list of scopes.`);
     }
 
-    return scopes.flatMap((scope: unknown) => {
-        const sourceFile = isJsonObject(scope) ? scope.source_file : undefined;
-        return typeof sourceFile === 'string' ? [sourceFile] : [];
-    });
+    return scopes.flatMap(getFunctionSourceFiles);
 };
 
 // Live Debugger skips files whose extension it isn't configured for, without an

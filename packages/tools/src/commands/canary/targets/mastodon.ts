@@ -9,6 +9,7 @@ import path from 'path';
 import { assertLiveDebuggerBuildOutput } from '../assertions/live-debugger';
 import { getTargetCommandEnvironment } from '../environment';
 import { readFiles, readJsonObject, restoreSnapshots } from '../files';
+import { assertBundleArtifacts, getBuildEnvironment, hasDependency } from '../published-plugin';
 import { CanaryCommandError, runCheckedCommand } from '../runner';
 import type {
     ArtifactSpec,
@@ -18,14 +19,7 @@ import type {
     CommandSpec,
     TargetSetupContext,
 } from '../types';
-import {
-    assertViteArtifacts,
-    getCanaryViteConfig,
-    getViteBuildEnvironment,
-    hasDependency,
-    packVitePlugin,
-    VITE_PACKAGE,
-} from '../vite-plugin';
+import { getCanaryViteConfig, packVitePlugin, VITE_PACKAGE } from '../vite-plugin';
 
 const TARGET_ID = 'mastodon';
 const MASTODON_PACKAGE_NAME = '@mastodon/mastodon';
@@ -66,7 +60,7 @@ const getBuildCommand = (root: string, variant: CanaryVariant): CommandSpec => {
             '--emptyOutDir',
         ],
         cwd: root,
-        env: getViteBuildEnvironment(variant),
+        env: getBuildEnvironment(variant),
         label: `${PHASE_ID} ${variant} build`,
     };
 };
@@ -79,7 +73,7 @@ export const createMastodonPhase = (): CanaryPhase => {
         getArtifactSpec,
         getBuildCommand,
         assertBuildOutput: assertLiveDebuggerBuildOutput,
-        assertArtifacts: assertViteArtifacts,
+        assertArtifacts: assertBundleArtifacts,
     };
 };
 
