@@ -41,8 +41,12 @@
         "@babel/parser": "7.24.5",
         "@babel/traverse": "7.24.5",
         "@babel/types": "7.24.5",
+        "@datadog/browser-core": "6.26.0",
+        "@datadog/browser-rum": "6.26.0",
+        "@datadog/browser-rum-core": "6.26.0",
         "@types/picomatch": "4.0.2",
         "magic-string": "0.30.21",
+        "rxjs": "6.6.3",
         "typescript": "5.4.3"
     },
     "peerDependencies": {
