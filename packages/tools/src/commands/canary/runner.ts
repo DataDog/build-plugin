@@ -2,7 +2,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
-import { outputFile, readFile } from '@dd/core/helpers/fs';
+import { outputFile, readFile, rm } from '@dd/core/helpers/fs';
+import { SYMBOL_TABLE_PATH_ENV } from '@dd/live-debugger-plugin/constants';
 import { execute, slugify } from '@dd/tools/helpers';
 import type { ChildProcess } from 'child_process';
 import { spawn } from 'child_process';
@@ -352,6 +353,35 @@ export const getVariantOrder = (runId: string, phaseId: string): CanaryVariant[]
     return VARIANT_ORDERS[index] ?? [...CANARY_VARIANTS];
 };
 
+// Where an instrumented build writes its Live Debugger symbols. Control builds
+// don't run Live Debugger.
+const getSymbolsPath = (
+    phase: CanaryPhase,
+    root: string,
+    variant: CanaryVariant,
+): string | undefined => {
+    return variant === 'control' ? undefined : phase.getSymbolsPath(root, variant);
+};
+
+const getBuildCommand = (
+    phase: CanaryPhase,
+    root: string,
+    variant: CanaryVariant,
+    symbolsPath: string | undefined,
+): CommandSpec => {
+    const buildCommand = phase.getBuildCommand(root, variant);
+    if (!symbolsPath) {
+        return buildCommand;
+    }
+    return {
+        ...buildCommand,
+        env: {
+            ...buildCommand.env,
+            [SYMBOL_TABLE_PATH_ENV]: symbolsPath,
+        },
+    };
+};
+
 const measureVariant = async ({
     phase,
     root,
@@ -365,7 +395,12 @@ const measureVariant = async ({
 }): Promise<VariantReport> => {
     let step: VariantStep = 'build';
     try {
-        const buildCommand = phase.getBuildCommand(root, variant);
+        const symbolsPath = getSymbolsPath(phase, root, variant);
+        if (symbolsPath) {
+            // Symbols left by an earlier build must not pass for this build's.
+            await rm(symbolsPath);
+        }
+        const buildCommand = getBuildCommand(phase, root, variant, symbolsPath);
         const buildResult = await runCheckedCommand(runCommand, buildCommand);
         step = 'output';
         phase.assertBuildOutput(buildResult, variant);
@@ -380,6 +415,9 @@ const measureVariant = async ({
         }
         if (phase.assertArtifacts) {
             await phase.assertArtifacts(artifacts.filePaths, variant);
+        }
+        if (symbolsPath && phase.assertSymbols) {
+            await phase.assertSymbols(symbolsPath);
         }
 
         if (phase.getValidationCommand) {

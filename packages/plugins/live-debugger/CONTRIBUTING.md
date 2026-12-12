@@ -86,6 +86,8 @@ yarn cli canary <target> --root /tmp/canary-target --install --no-cleanup --arti
 
 Each run writes a JSON report (customizable via `--report` or `--artifacts-dir`) and classifies failures as `plugin` (control passed, instrumented failed), `target` (target setup or control failed), or `registry` (npm mirror holdback on newly published packages, exits `75`).
 
+An instrumented build fails the canary unless it reports instrumentation, writes symbols that list functions, and logs no Live Debugger warning that the canary doesn't expect, such as one about functions left out of the symbols. Its build time includes generating the symbols. `mastodon` builds with [`exceptionReplay`](./README.md#livedebuggerexceptionreplay) enabled, and `excalidraw` and `chatwoot` keep the default, so the canary also checks which exception hook the instrumented functions call.
+
 ## Runtime benchmark
 
 The opt-in Playwright benchmark measures dormant runtime overhead with the real Browser Debugger SDK loaded and no active probes:

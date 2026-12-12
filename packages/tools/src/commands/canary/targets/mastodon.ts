@@ -6,6 +6,7 @@ import { existsSync, outputFile, rm } from '@dd/core/helpers/fs';
 import { ROOT } from '@dd/tools/constants';
 import path from 'path';
 
+import type { LiveDebuggerExpectations } from '../assertions/live-debugger';
 import { assertLiveDebuggerBuildOutput } from '../assertions/live-debugger';
 import { getTargetCommandEnvironment } from '../environment';
 import { readFiles, readJsonObject, restoreSnapshots } from '../files';
@@ -16,6 +17,7 @@ import type {
     CanaryTarget,
     CanaryVariant,
     CommandSpec,
+    InstrumentedVariant,
     TargetSetupContext,
 } from '../types';
 import {
@@ -39,10 +41,22 @@ const CANARY_OUTPUT_DIRECTORY = 'build/live-debugger-canary';
 const JAVASCRIPT_PATTERNS = ['**/*.js'];
 const PHASE_ID = 'app';
 
+// Mastodon is the Vite target that covers Exception Replay; the others cover the
+// default. Its Vite config emits source maps.
+const LIVE_DEBUGGER_EXPECTATIONS: LiveDebuggerExpectations = {
+    exceptionReplay: true,
+    sourceMaps: true,
+};
+
 // Mastodon's Vite config sets `root` to app/javascript, and Vite resolves a
 // relative --outDir against that root, so the build gets an absolute path.
 const getOutputDirectory = (root: string, variant: CanaryVariant): string => {
     return path.resolve(root, CANARY_OUTPUT_DIRECTORY, PHASE_ID, variant);
+};
+
+// Next to the variant's output directory.
+const getSymbolsPath = (root: string, variant: InstrumentedVariant): string => {
+    return path.resolve(root, CANARY_OUTPUT_DIRECTORY, PHASE_ID, `${variant}-symbols.json`);
 };
 
 const getArtifactSpec = (root: string, variant: CanaryVariant): ArtifactSpec => {
@@ -78,8 +92,13 @@ export const createMastodonPhase = (): CanaryPhase => {
         localPackages: [VITE_PACKAGE],
         getArtifactSpec,
         getBuildCommand,
-        assertBuildOutput: assertLiveDebuggerBuildOutput,
-        assertArtifacts: assertViteArtifacts,
+        assertBuildOutput: (result, variant) => {
+            assertLiveDebuggerBuildOutput(result, variant, LIVE_DEBUGGER_EXPECTATIONS);
+        },
+        assertArtifacts: async (filePaths, variant) => {
+            await assertViteArtifacts(filePaths, variant, LIVE_DEBUGGER_EXPECTATIONS);
+        },
+        getSymbolsPath,
     };
 };
 
@@ -168,7 +187,9 @@ const setupMastodon = async (context: TargetSetupContext): Promise<void> => {
         },
     });
 
-    const canaryConfig = getCanaryViteConfig(BASE_CONFIG_SPECIFIER);
+    const canaryConfig = getCanaryViteConfig(BASE_CONFIG_SPECIFIER, {
+        exceptionReplay: LIVE_DEBUGGER_EXPECTATIONS.exceptionReplay,
+    });
     await outputFile(canaryConfigPath, `${canaryConfig}\n`);
 };
 
