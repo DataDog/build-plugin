@@ -13,7 +13,9 @@ import {
     parsePackageManager,
     readNodeVersionSpec,
     resolveNodeVersion,
+    resolveToolchain,
 } from './toolchain';
+import type { CanaryTarget } from './types';
 
 const TEST_ROOT = path.resolve(os.tmpdir(), `build-plugins-canary-toolchain-${process.pid}`);
 
@@ -21,10 +23,23 @@ const TEST_ROOT = path.resolve(os.tmpdir(), `build-plugins-canary-toolchain-${pr
 const RELEASES: NodeRelease[] = [
     { version: 'v24.13.0', lts: 'Krypton' },
     { version: 'v25.1.0', lts: false },
-    { version: 'v22.22.0', lts: 'Jod' },
+    { version: 'v22.22.0', lts: 'Jod', npm: '10.9.4' },
     { version: 'v24.14.1', lts: 'Krypton' },
     { version: 'v22.9.0', lts: false },
 ];
+
+const createTarget = (packageManager: CanaryTarget['packageManager']): CanaryTarget => {
+    return {
+        id: 'test',
+        repository: { name: 'owner/test', branch: 'main' },
+        packageManager,
+        getDefaultRoot: () => TEST_ROOT,
+        getPhases: () => [],
+        install: async () => undefined,
+        preflight: async () => undefined,
+        setup: async () => undefined,
+    };
+};
 
 describe('canary toolchain', () => {
     beforeEach(async () => {
@@ -126,11 +141,101 @@ describe('canary toolchain', () => {
         await expect(promise).rejects.toThrow(error);
     });
 
-    test('should reject a malformed release index', () => {
-        const parse = () => parseNodeReleases([{ version: 'v24.14.1', lts: 1 }]);
+    test('should read the npm version that ships with each release', () => {
+        const releases = parseNodeReleases([
+            { version: 'v22.22.0', lts: 'Jod', npm: '10.9.4' },
+            { version: 'v0.5.10', lts: false },
+        ]);
+
+        expect(releases).toEqual([
+            { version: 'v22.22.0', lts: 'Jod', npm: '10.9.4' },
+            { version: 'v0.5.10', lts: false, npm: undefined },
+        ]);
+    });
+
+    const malformedIndexCases = [
+        { description: 'reject a malformed LTS codename', entry: { version: 'v24.14.1', lts: 1 } },
+        {
+            description: 'reject a malformed npm version',
+            entry: { version: 'v24.14.1', lts: false, npm: 10 },
+        },
+    ];
+
+    test.each(malformedIndexCases)('should $description', ({ entry }) => {
+        const parse = () => parseNodeReleases([entry]);
 
         expect(parse).toThrow('unexpected entry');
     });
+
+    const toolchainCases = [
+        {
+            description: "fall back to the npm version that ships with the checkout's Node.js",
+            packageJson: '{}',
+            fallback: 'npm' as const,
+            expected: { name: 'npm', version: '10.9.4', installer: 'node' },
+        },
+        {
+            description: "prefer the checkout's packageManager over the target's fallback",
+            packageJson: '{ "packageManager": "pnpm@9.15.0" }',
+            fallback: 'npm' as const,
+            expected: { name: 'pnpm', version: '9.15.0', installer: 'corepack' },
+        },
+    ];
+
+    test.each(toolchainCases)(
+        'should $description',
+        async ({ packageJson, fallback, expected }) => {
+            const nvmrcPath = path.resolve(TEST_ROOT, '.nvmrc');
+            const packageJsonPath = path.resolve(TEST_ROOT, 'package.json');
+            await outputFile(nvmrcPath, '22\n');
+            await outputFile(packageJsonPath, packageJson);
+            const getNodeReleases = jest.fn(async () => RELEASES);
+            const target = createTarget(fallback);
+
+            const toolchain = await resolveToolchain({ getNodeReleases, root: TEST_ROOT, target });
+
+            expect(toolchain).toEqual({
+                node: { version: '22.22.0', source: '.nvmrc' },
+                packageManager: expected,
+            });
+            // Resolving "22" and its npm version share one download of the index.
+            expect(getNodeReleases).toHaveBeenCalledTimes(1);
+        },
+    );
+
+    const toolchainErrorCases = [
+        {
+            description: 'require a packageManager when the target defines no fallback',
+            nodeVersion: '22.22.0',
+            fallback: undefined,
+            error: 'declares no packageManager',
+        },
+        {
+            description: 'fail when the release index lists no npm version',
+            nodeVersion: '24.14.1',
+            fallback: 'npm' as const,
+            error: 'lists no npm version for Node.js 24.14.1',
+        },
+    ];
+
+    test.each(toolchainErrorCases)(
+        'should $description',
+        async ({ nodeVersion, fallback, error }) => {
+            const nvmrcPath = path.resolve(TEST_ROOT, '.nvmrc');
+            const packageJsonPath = path.resolve(TEST_ROOT, 'package.json');
+            await outputFile(nvmrcPath, `${nodeVersion}\n`);
+            await outputFile(packageJsonPath, '{}');
+            const target = createTarget(fallback);
+
+            const promise = resolveToolchain({
+                getNodeReleases: async () => RELEASES,
+                root: TEST_ROOT,
+                target,
+            });
+
+            await expect(promise).rejects.toThrow(error);
+        },
+    );
 
     const packageManagerCases = [
         {

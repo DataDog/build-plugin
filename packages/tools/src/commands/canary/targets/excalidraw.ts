@@ -9,6 +9,12 @@ import path from 'path';
 import { assertLiveDebuggerBuildOutput } from '../assertions/live-debugger';
 import { getTargetCommandEnvironment } from '../environment';
 import { readFiles, readJsonObject, restoreSnapshots } from '../files';
+import {
+    assertInstrumentedArtifacts,
+    getLiveDebuggerBuildEnvironment,
+    hasDependency,
+    packPublishedPlugin,
+} from '../published-plugin';
 import { CanaryCommandError, runCheckedCommand } from '../runner';
 import { BLOCK_EXTERNAL_HOSTS_FLAG } from '../runtime';
 import type {
@@ -20,14 +26,7 @@ import type {
     RuntimeSpec,
     TargetSetupContext,
 } from '../types';
-import {
-    assertViteArtifacts,
-    getCanaryViteConfig,
-    getViteBuildEnvironment,
-    hasDependency,
-    packVitePlugin,
-    VITE_PACKAGE,
-} from '../vite-plugin';
+import { getCanaryViteConfig, VITE_PACKAGE } from '../vite-plugin';
 
 const TARGET_ID = 'excalidraw';
 const EXCALIDRAW_PACKAGE_NAME = 'excalidraw-monorepo';
@@ -114,7 +113,7 @@ const getBuildCommand = (root: string, variant: CanaryVariant): CommandSpec => {
             '--emptyOutDir',
         ],
         cwd: path.resolve(root, APP_DIRECTORY),
-        env: getViteBuildEnvironment(variant),
+        env: getLiveDebuggerBuildEnvironment(variant),
         label: `${PHASE_ID} ${variant} build`,
     };
 };
@@ -127,7 +126,7 @@ export const createExcalidrawPhase = (): CanaryPhase => {
         getArtifactSpec,
         getBuildCommand,
         assertBuildOutput: assertLiveDebuggerBuildOutput,
-        assertArtifacts: assertViteArtifacts,
+        assertArtifacts: assertInstrumentedArtifacts,
         runtime: RUNTIME_SPEC,
     };
 };
@@ -188,7 +187,7 @@ const setupExcalidraw = async (context: TargetSetupContext): Promise<void> => {
     const workspacePath = path.resolve(root, EXCALIDRAW_WORKSPACE);
     const dependencySnapshots = await readFiles([packageJsonPath, lockfilePath, workspacePath]);
     const targetEnvironment = getTargetCommandEnvironment(process.env);
-    const packageSpecifiers = await packVitePlugin(context, TARGET_ID);
+    const packageSpecifiers = await packPublishedPlugin(context, TARGET_ID, VITE_PACKAGE);
 
     registerCleanup({
         name: 'excalidraw-dependencies',

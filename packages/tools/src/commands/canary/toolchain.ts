@@ -27,6 +27,8 @@ export type NodeRelease = {
     version: string;
     // The LTS codename, or false for releases that aren't LTS.
     lts: string | false;
+    // The npm version that ships with the release. The oldest releases list none.
+    npm?: string;
 };
 
 export type NodeVersionSpec = {
@@ -37,7 +39,8 @@ export type NodeVersionSpec = {
 export type PackageManager = {
     name: string;
     version: string;
-    installer: 'corepack' | 'yarn-switch';
+    // `node`: the package manager ships with Node.js, so there's nothing to install.
+    installer: 'corepack' | 'yarn-switch' | 'node';
 };
 
 export type Toolchain = {
@@ -98,10 +101,16 @@ export const parseNodeReleases = (value: unknown): NodeRelease[] => {
     return value.map((entry): NodeRelease => {
         const version = isJsonObject(entry) ? entry.version : undefined;
         const lts = isJsonObject(entry) ? entry.lts : undefined;
-        if (typeof version !== 'string' || (typeof lts !== 'string' && lts !== false)) {
+        const npm = isJsonObject(entry) ? entry.npm : undefined;
+        const hasValidNpm = npm === undefined || typeof npm === 'string';
+        if (
+            typeof version !== 'string' ||
+            (typeof lts !== 'string' && lts !== false) ||
+            !hasValidNpm
+        ) {
             throw new CanaryCommandError('The Node.js release index has an unexpected entry.');
         }
-        return { version, lts };
+        return { version, lts, npm };
     });
 };
 
@@ -186,6 +195,22 @@ export const parsePackageManager = (packageJson: JsonObject): PackageManager => 
     };
 };
 
+// The npm version that ships with an exact Node.js version, for checkouts that
+// install with npm but declare no packageManager.
+const resolveBundledNpm = async (
+    nodeVersion: string,
+    getReleases: () => Promise<NodeRelease[]>,
+): Promise<PackageManager> => {
+    const releases = await getReleases();
+    const release = releases.find((entry) => entry.version === `v${nodeVersion}`);
+    if (!release?.npm) {
+        throw new CanaryCommandError(
+            `The Node.js release index lists no npm version for Node.js ${nodeVersion}.`,
+        );
+    }
+    return { name: 'npm', version: release.npm, installer: 'node' };
+};
+
 export const resolveToolchain = async ({
     getNodeReleases,
     root,
@@ -195,11 +220,22 @@ export const resolveToolchain = async ({
     root: string;
     target: CanaryTarget;
 }): Promise<Toolchain> => {
+    // Resolving both the Node.js version and its npm version reads the index once.
+    let releases: Promise<NodeRelease[]> | undefined;
+    const getReleases = (): Promise<NodeRelease[]> => {
+        releases ??= getNodeReleases();
+        return releases;
+    };
     const nodeSpec = await readNodeVersionSpec(root, target.nodeVersion);
-    const nodeVersion = await resolveNodeVersion(nodeSpec.spec, getNodeReleases);
+    const nodeVersion = await resolveNodeVersion(nodeSpec.spec, getReleases);
     const packageJsonPath = path.resolve(root, 'package.json');
     const packageJson = await readJsonObject(packageJsonPath);
-    const packageManager = parsePackageManager(packageJson);
+    // Like the Node.js version, what the checkout declares wins over the target's
+    // fallback.
+    const usesFallback = !('packageManager' in packageJson) && target.packageManager === 'npm';
+    const packageManager = usesFallback
+        ? await resolveBundledNpm(nodeVersion, getReleases)
+        : parsePackageManager(packageJson);
 
     return {
         node: {
