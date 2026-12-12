@@ -119,6 +119,9 @@ export type CanaryTarget = {
     // Node.js version to use when the checkout doesn't pin one: an exact version, a
     // major or minor version, or an nvm alias such as `lts/*`.
     nodeVersion?: string;
+    // Package manager to use when the checkout's package.json declares none. Only
+    // npm is supported, in the version that ships with the target's Node.js.
+    packageManager?: 'npm';
     getDefaultRoot: () => string;
     getPhases: (root: string) => CanaryPhase[];
     install: (context: TargetSetupContext) => Promise<void>;
