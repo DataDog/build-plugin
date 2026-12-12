@@ -30,6 +30,7 @@ declare global {
               init: (configuration: {
                   clientToken: string;
                   service: string;
+                  version: string;
                   site?: string;
                   proxy?: string;
                   pollInterval?: number;
@@ -230,6 +231,7 @@ const initRealDebuggerSdk = async (page: Page, proxyOrigin: string) => {
         globalThis.DD_DEBUGGER?.init({
             clientToken: 'pub00000000000000000000000000000000',
             service: 'live-debugger-runtime-bench',
+            version: '1.0.0',
             site: 'datadoghq.com',
             proxy,
             // One day: only the initial poll fires, avoiding re-poll noise mid-measurement.
