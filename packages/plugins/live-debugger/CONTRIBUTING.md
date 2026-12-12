@@ -64,7 +64,7 @@ DD_LIVE_DEBUGGER_SYMBOLS_PATH=/tmp/live-debugger-symbols.json yarn build
 
 ## Consumer build canary
 
-Canary targets build real consumer apps (`excalidraw`, `mastodon`, `chatwoot`) across three variants — `control` (disabled), `all-functions` (defaults), and `named-only` (`namedOnly: true`) — to catch bundler regressions and track build time and bundle size. Implementation lives in [`packages/tools/src/commands/canary/`](../../tools/src/commands/canary).
+Canary targets build real consumer apps (`excalidraw`, `mastodon`, `chatwoot` with Vite, `phpmyadmin` with webpack) across three variants — `control` (disabled), `all-functions` (defaults), and `named-only` (`namedOnly: true`) — to catch bundler regressions and track build time and bundle size. Implementation lives in [`packages/tools/src/commands/canary/`](../../tools/src/commands/canary).
 
 ```bash
 # List targets and options

@@ -102,7 +102,7 @@ describe('Live Debugger canary assertions', () => {
     });
 
     const writeSymbolsFile = async (
-        symbols: SymbolTablePayload | { scopes: string } | undefined,
+        symbols: SymbolTablePayload | { scopes: unknown } | undefined,
     ): Promise<string> => {
         const symbolsPath = path.resolve(TEST_ROOT, 'symbols.json');
         await rm(TEST_ROOT);
@@ -144,12 +144,19 @@ describe('Live Debugger canary assertions', () => {
 
     const rejectedSymbolsCases: {
         description: string;
-        symbols: SymbolTablePayload | { scopes: string } | undefined;
+        symbols: SymbolTablePayload | { scopes: unknown } | undefined;
         error: string;
     }[] = [
         {
             description: 'reject symbols without a function from a .vue file',
             symbols: getSymbols(['src/format.js', 'src/Cart.vue.js']),
+            error: 'contain no function from a .vue file',
+        },
+        {
+            description: 'reject a .vue file without functions',
+            symbols: {
+                scopes: [{ scope_type: 'MODULE', source_file: 'src/Cart.vue', scopes: [] }],
+            },
             error: 'contain no function from a .vue file',
         },
         {

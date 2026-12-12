@@ -13,6 +13,7 @@ import {
 } from '../assertions/live-debugger';
 import { getTargetCommandEnvironment } from '../environment';
 import { readFiles, readJsonObject, restoreSnapshots } from '../files';
+import { assertBundleArtifacts, getBuildEnvironment, hasDependency } from '../published-plugin';
 import { CanaryCommandError, runCheckedCommand } from '../runner';
 import type {
     ArtifactSpec,
@@ -23,14 +24,7 @@ import type {
     TargetSetupContext,
 } from '../types';
 import { INSTRUMENTED_VARIANTS } from '../types';
-import {
-    assertViteArtifacts,
-    getCanaryViteConfig,
-    getViteBuildEnvironment,
-    hasDependency,
-    packVitePlugin,
-    VITE_PACKAGE,
-} from '../vite-plugin';
+import { getCanaryViteConfig, packVitePlugin, VITE_PACKAGE } from '../vite-plugin';
 
 const TARGET_ID = 'chatwoot';
 const CHATWOOT_PACKAGE_NAME = '@chatwoot/chatwoot';
@@ -91,7 +85,7 @@ const getBuildCommand = (root: string, variant: CanaryVariant): CommandSpec => {
         args: ['exec', 'vite', 'build', '--config', CANARY_CONFIG, '--emptyOutDir'],
         cwd: root,
         env: {
-            ...getViteBuildEnvironment(variant),
+            ...getBuildEnvironment(variant),
             RAILS_ENV,
             [PUBLIC_DIR_ENV]: getPublicDirectory(variant),
             [PUBLIC_OUTPUT_DIR_ENV]: PUBLIC_OUTPUT_DIR,
@@ -103,7 +97,7 @@ const getBuildCommand = (root: string, variant: CanaryVariant): CommandSpec => {
 
 export const createChatwootPhase = (root: string): CanaryPhase => {
     const assertArtifacts = async (filePaths: string[], variant: CanaryVariant): Promise<void> => {
-        await assertViteArtifacts(filePaths, variant);
+        await assertBundleArtifacts(filePaths, variant);
         const symbolsPath = getSymbolsPath(root, variant);
         await assertSymbolsIncludeFileExtension(symbolsPath, variant, VUE_FILE_EXTENSION);
     };
