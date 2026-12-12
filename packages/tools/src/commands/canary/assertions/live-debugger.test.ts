@@ -8,6 +8,7 @@ import { PLUGIN_NAME } from '@dd/live-debugger-plugin/constants';
 import {
     generateSymbolTable,
     getSymbolTablePlugin,
+    writeSymbolTable,
 } from '@dd/live-debugger-plugin/symbol-table/index';
 import type { SymbolTablePayload } from '@dd/live-debugger-plugin/symbol-table/serialize';
 import { serializeSymbolTable } from '@dd/live-debugger-plugin/symbol-table/serialize';
@@ -32,12 +33,14 @@ import type { LiveDebuggerExpectations } from './live-debugger';
 import {
     assertLiveDebuggerArtifacts,
     assertLiveDebuggerBuildOutput,
-    assertLiveDebuggerSymbols,
     assertSymbolsIncludeFileExtension,
 } from './live-debugger';
 
 const TEST_ROOT = path.resolve(os.tmpdir(), `build-plugins-canary-live-debugger-${process.pid}`);
 const SUMMARY = 'Live Debugger: 25/30 functions instrumented across 5/6 files';
+const SYMBOLS_WRITTEN = 'Live Debugger symbols: wrote 5 file(s) to "/tmp/symbols.json".';
+// What an instrumented canary build reports besides warnings.
+const INSTRUMENTED_OUTPUT = `${SUMMARY}\n${SYMBOLS_WRITTEN}`;
 
 const WITH_SOURCE_MAPS: LiveDebuggerExpectations = { exceptionReplay: false, sourceMaps: true };
 const WITHOUT_SOURCE_MAPS: LiveDebuggerExpectations = {
@@ -114,10 +117,10 @@ const writeChunk = async (functionId: string): Promise<Output> => {
     return { filepath, name: 'main.js', size: code.length, type: 'js', inputs: [] };
 };
 
-// The warnings that every canary build logs, from Live Debugger itself: about the
-// upload it skips without an API key, and the chunks without a debug ID. The
-// chunk has no source map either.
-const getCanaryBuildWarnings = (
+// What Live Debugger itself logs about the symbols of a canary build: the upload
+// it skips without an API key, the chunks without a debug ID, and the symbols it
+// writes. The chunk has no source map either.
+const getCanaryBuildSymbolsOutput = (
     bundlerName: BundlerName,
     buildName: string | undefined,
 ): Promise<string> => {
@@ -125,12 +128,19 @@ const getCanaryBuildWarnings = (
         const readableId = 'src/main.js;f';
         const functionId = hashFunctionId(readableId);
         const chunk = await writeChunk(functionId);
-        await generateSymbolTable({
+        const table = await generateSymbolTable({
             outputs: [chunk],
             buildRoot: TEST_ROOT,
             readableIds: new Map([[functionId, readableId]]),
             log,
         });
+        if (!table) {
+            throw new Error('Live Debugger generated no symbols.');
+        }
+        const payload = serializeSymbolTable(table, undefined);
+        const symbolsPath = path.resolve(TEST_ROOT, 'symbols.json');
+        const outDir = path.dirname(chunk.filepath);
+        await writeSymbolTable(payload, symbolsPath, outDir, log);
 
         const options = validateOptions({ liveDebugger: { enable: true } }, log);
         const context = getContextMock({ auth: { site: 'datadoghq.com' } });
@@ -192,7 +202,7 @@ describe('Live Debugger canary assertions', () => {
         }).not.toThrow();
         expect(() => {
             assertLiveDebuggerBuildOutput(
-                resultWithOutput(SUMMARY),
+                resultWithOutput(INSTRUMENTED_OUTPUT),
                 'all-functions',
                 WITH_SOURCE_MAPS,
             );
@@ -224,22 +234,25 @@ describe('Live Debugger canary assertions', () => {
     });
 
     test('should accept the warnings of a canary build without source maps, like web-ui', async () => {
-        const warnings = await getCanaryBuildWarnings('rspack', 'main build');
-        const result = resultWithOutput(`${warnings}\n${SUMMARY}`);
+        const symbolsOutput = await getCanaryBuildSymbolsOutput('rspack', 'main build');
+        const result = resultWithOutput(`${symbolsOutput}\n${SUMMARY}`);
 
         // The logger can color its prefixes.
-        const plainWarnings = stripVTControlCharacters(warnings);
-        expect(plainWarnings).toContain('[main build|warn|rspack|live-debugger] Not uploading');
-        expect(plainWarnings).toContain('have no debug ID');
-        expect(plainWarnings).toContain('have no source map');
+        const plainOutput = stripVTControlCharacters(symbolsOutput);
+        expect(plainOutput).toContain('[main build|warn|rspack|live-debugger] Not uploading');
+        expect(plainOutput).toContain('have no debug ID');
+        expect(plainOutput).toContain('have no source map');
+        expect(plainOutput).toContain(
+            '[main build|info|rspack|live-debugger] Live Debugger symbols: wrote 1 file(s)',
+        );
         expect(() => {
             assertLiveDebuggerBuildOutput(result, 'named-only', WITHOUT_SOURCE_MAPS);
         }).not.toThrow();
     });
 
     test('should reject chunks without a source map from a build that emits source maps', async () => {
-        const warnings = await getCanaryBuildWarnings('vite', undefined);
-        const result = resultWithOutput(`${warnings}\n${SUMMARY}`);
+        const symbolsOutput = await getCanaryBuildSymbolsOutput('vite', undefined);
+        const result = resultWithOutput(`${symbolsOutput}\n${SUMMARY}`);
 
         expect(() => {
             assertLiveDebuggerBuildOutput(result, 'named-only', WITH_SOURCE_MAPS);
@@ -250,7 +263,7 @@ describe('Live Debugger canary assertions', () => {
 
     test('should reject symbols that leave out functions', async () => {
         const warnings = await getLeftOutFunctionWarning();
-        const result = resultWithOutput(`${warnings}\n${SUMMARY}`);
+        const result = resultWithOutput(`${warnings}\n${INSTRUMENTED_OUTPUT}`);
 
         expect(() => {
             assertLiveDebuggerBuildOutput(result, 'all-functions', WITHOUT_SOURCE_MAPS);
@@ -275,7 +288,7 @@ describe('Live Debugger canary assertions', () => {
     ];
 
     test.each(unexpectedWarningCases)('should $description', ({ line }) => {
-        const result = resultWithOutput(`${line}\n${SUMMARY}`);
+        const result = resultWithOutput(`${line}\n${INSTRUMENTED_OUTPUT}`);
 
         expect(() => {
             assertLiveDebuggerBuildOutput(result, 'named-only', WITH_SOURCE_MAPS);
@@ -294,7 +307,7 @@ describe('Live Debugger canary assertions', () => {
     ];
 
     test.each(ignoredLineCases)('should $description', ({ line }) => {
-        const result = resultWithOutput(`${line}\n${SUMMARY}`);
+        const result = resultWithOutput(`${line}\n${INSTRUMENTED_OUTPUT}`);
 
         expect(() => {
             assertLiveDebuggerBuildOutput(result, 'named-only', WITH_SOURCE_MAPS);
@@ -375,6 +388,38 @@ describe('Live Debugger canary assertions', () => {
         await expect(control).resolves.toBeUndefined();
     });
 
+    test('should accept a multi-compiler build where a compilation wrote symbols for a file', () => {
+        const output = [
+            SUMMARY,
+            'Live Debugger symbols: wrote 0 file(s) to "/tmp/symbols.json".',
+            SYMBOLS_WRITTEN,
+        ].join('\n');
+        const result = resultWithOutput(output);
+
+        expect(() => {
+            assertLiveDebuggerBuildOutput(result, 'all-functions', WITH_SOURCE_MAPS);
+        }).not.toThrow();
+    });
+
+    const unwrittenSymbolsCases = [
+        {
+            description: "reject an instrumented build that doesn't report writing symbols",
+            output: SUMMARY,
+        },
+        {
+            description: 'reject an instrumented build that wrote symbols without a file',
+            output: `${SUMMARY}\nLive Debugger symbols: wrote 0 file(s) to "/tmp/symbols.json".`,
+        },
+    ];
+
+    test.each(unwrittenSymbolsCases)('should $description', ({ output }) => {
+        const result = resultWithOutput(output);
+
+        expect(() => {
+            assertLiveDebuggerBuildOutput(result, 'named-only', WITH_SOURCE_MAPS);
+        }).toThrow('did not report writing Live Debugger symbols for any file');
+    });
+
     const writeSymbolsFile = async (
         symbols: SymbolTablePayload | { scopes: string } | undefined,
     ): Promise<string> => {
@@ -384,45 +429,6 @@ describe('Live Debugger canary assertions', () => {
         }
         return symbolsPath;
     };
-
-    test('should accept symbols with a function', async () => {
-        const symbols = getSymbols(['src/format.js']);
-        const symbolsPath = await writeSymbolsFile(symbols);
-
-        const assertion = assertLiveDebuggerSymbols(symbolsPath);
-
-        await expect(assertion).resolves.toBeUndefined();
-    });
-
-    const rejectedSymbolsCases: {
-        description: string;
-        symbols: SymbolTablePayload | { scopes: string } | undefined;
-        error: string;
-    }[] = [
-        {
-            description: 'reject symbols without a function',
-            symbols: getSymbols([]),
-            error: 'contain no function',
-        },
-        {
-            description: 'reject an instrumented build that wrote no symbols',
-            symbols: undefined,
-            error: 'did not write Live Debugger symbols',
-        },
-        {
-            description: 'reject symbols in an unknown format',
-            symbols: { scopes: 'src/format.js' },
-            error: 'does not contain a list of scopes',
-        },
-    ];
-
-    test.each(rejectedSymbolsCases)('should $description', async ({ symbols, error }) => {
-        const symbolsPath = await writeSymbolsFile(symbols);
-
-        const assertion = assertLiveDebuggerSymbols(symbolsPath);
-
-        await expect(assertion).rejects.toThrow(error);
-    });
 
     const acceptedExtensionCases = [
         {
@@ -444,12 +450,33 @@ describe('Live Debugger canary assertions', () => {
         await expect(assertion).resolves.toBeUndefined();
     });
 
-    test('should reject symbols without a function from a .vue file', async () => {
-        const symbols = getSymbols(['src/format.js', 'src/Cart.vue.js']);
+    const rejectedExtensionCases: {
+        description: string;
+        symbols: SymbolTablePayload | { scopes: string } | undefined;
+        error: string;
+    }[] = [
+        {
+            description: 'reject symbols without a function from a .vue file',
+            symbols: getSymbols(['src/format.js', 'src/Cart.vue.js']),
+            error: 'contain no function from a .vue file',
+        },
+        {
+            description: 'reject an instrumented build that wrote no symbols',
+            symbols: undefined,
+            error: 'did not write Live Debugger symbols',
+        },
+        {
+            description: 'reject symbols in an unknown format',
+            symbols: { scopes: 'src/Cart.vue' },
+            error: 'does not contain a list of scopes',
+        },
+    ];
+
+    test.each(rejectedExtensionCases)('should $description', async ({ symbols, error }) => {
         const symbolsPath = await writeSymbolsFile(symbols);
 
         const assertion = assertSymbolsIncludeFileExtension(symbolsPath, '.vue');
 
-        await expect(assertion).rejects.toThrow('contain no function from a .vue file');
+        await expect(assertion).rejects.toThrow(error);
     });
 });

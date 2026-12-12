@@ -11,7 +11,6 @@ import type { LiveDebuggerExpectations } from '../assertions/live-debugger';
 import {
     assertLiveDebuggerArtifacts,
     assertLiveDebuggerBuildOutput,
-    assertLiveDebuggerSymbols,
 } from '../assertions/live-debugger';
 import { getTargetCommandEnvironment } from '../environment';
 import { isJsonObject, parseJsonObject, readFiles, restoreSnapshots } from '../files';
@@ -214,7 +213,6 @@ export const createWebUiPhase = (id: 'main' | 'federated'): CanaryPhase => {
             await assertLiveDebuggerArtifacts(filePaths, variant, LIVE_DEBUGGER_EXPECTATIONS);
         },
         getSymbolsPath: (root, variant) => getSymbolsPath(root, id, variant),
-        assertSymbols: assertLiveDebuggerSymbols,
     };
 };
 

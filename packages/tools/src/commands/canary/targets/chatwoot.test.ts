@@ -67,7 +67,7 @@ describe('Chatwoot canary target', () => {
         };
         await outputJson(symbolsPath, symbols);
 
-        const assertion = phase.assertSymbols(symbolsPath);
+        const assertion = phase.assertSymbols?.(symbolsPath);
 
         await expect(assertion).rejects.toThrow('contain no function from a .vue file');
     });

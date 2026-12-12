@@ -56,7 +56,6 @@ const createSyntheticPhase = (root: string): CanaryPhase => {
         getValidationCommand: (_targetRoot, variant) => createCommand(root, `validate:${variant}`),
         assertBuildOutput: () => undefined,
         getSymbolsPath: (_targetRoot, variant) => path.resolve(root, `${variant}-symbols.json`),
-        assertSymbols: async () => undefined,
     };
 };
 

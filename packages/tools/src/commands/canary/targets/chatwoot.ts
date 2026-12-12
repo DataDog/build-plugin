@@ -9,7 +9,6 @@ import path from 'path';
 import type { LiveDebuggerExpectations } from '../assertions/live-debugger';
 import {
     assertLiveDebuggerBuildOutput,
-    assertLiveDebuggerSymbols,
     assertSymbolsIncludeFileExtension,
 } from '../assertions/live-debugger';
 import { getTargetCommandEnvironment } from '../environment';
@@ -104,11 +103,6 @@ const getBuildCommand = (root: string, variant: CanaryVariant): CommandSpec => {
     };
 };
 
-const assertSymbols = async (symbolsPath: string): Promise<void> => {
-    await assertLiveDebuggerSymbols(symbolsPath);
-    await assertSymbolsIncludeFileExtension(symbolsPath, VUE_FILE_EXTENSION);
-};
-
 export const createChatwootPhase = (): CanaryPhase => {
     return {
         id: PHASE_ID,
@@ -123,7 +117,9 @@ export const createChatwootPhase = (): CanaryPhase => {
             await assertViteArtifacts(filePaths, variant, LIVE_DEBUGGER_EXPECTATIONS);
         },
         getSymbolsPath,
-        assertSymbols,
+        assertSymbols: async (symbolsPath) => {
+            await assertSymbolsIncludeFileExtension(symbolsPath, VUE_FILE_EXTENSION);
+        },
     };
 };
 

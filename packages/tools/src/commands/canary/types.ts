@@ -69,8 +69,9 @@ export type CanaryPhase = {
     // DD_LIVE_DEBUGGER_SYMBOLS_PATH. Live Debugger refuses to write them inside the
     // build's output directory.
     getSymbolsPath: (root: string, variant: InstrumentedVariant) => string;
-    // Checks the symbols that an instrumented build wrote.
-    assertSymbols: (symbolsPath: string) => Promise<void>;
+    // Checks the content of the symbols that an instrumented build wrote, for
+    // targets that need more than what assertBuildOutput checks.
+    assertSymbols?: (symbolsPath: string) => Promise<void>;
     // Phases with a runtime spec can also load their builds in Chrome (--runtime).
     runtime?: RuntimeSpec;
 };

@@ -416,7 +416,7 @@ const measureVariant = async ({
         if (phase.assertArtifacts) {
             await phase.assertArtifacts(artifacts.filePaths, variant);
         }
-        if (symbolsPath) {
+        if (symbolsPath && phase.assertSymbols) {
             await phase.assertSymbols(symbolsPath);
         }
 

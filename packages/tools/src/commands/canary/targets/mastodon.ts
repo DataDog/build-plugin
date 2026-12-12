@@ -7,10 +7,7 @@ import { ROOT } from '@dd/tools/constants';
 import path from 'path';
 
 import type { LiveDebuggerExpectations } from '../assertions/live-debugger';
-import {
-    assertLiveDebuggerBuildOutput,
-    assertLiveDebuggerSymbols,
-} from '../assertions/live-debugger';
+import { assertLiveDebuggerBuildOutput } from '../assertions/live-debugger';
 import { getTargetCommandEnvironment } from '../environment';
 import { readFiles, readJsonObject, restoreSnapshots } from '../files';
 import { CanaryCommandError, runCheckedCommand } from '../runner';
@@ -102,7 +99,6 @@ export const createMastodonPhase = (): CanaryPhase => {
             await assertViteArtifacts(filePaths, variant, LIVE_DEBUGGER_EXPECTATIONS);
         },
         getSymbolsPath,
-        assertSymbols: assertLiveDebuggerSymbols,
     };
 };
 

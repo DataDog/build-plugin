@@ -37,6 +37,10 @@ const EXPECTED_WARNINGS = [
 ];
 const NO_SOURCE_MAP_WARNING = /^Live Debugger symbols: \d+ chunk\(s\) have no source map, /;
 
+// Logged, with the number of files that have instrumented functions, once a build
+// wrote its symbols to DD_LIVE_DEBUGGER_SYMBOLS_PATH.
+const SYMBOLS_WRITTEN_PATTERN = /Live Debugger symbols: wrote (\d+) file\(s\) to /g;
+
 // The warnings in a build's output that its expectations don't account for, such
 // as symbols that leave out functions.
 const getUnexpectedWarnings = (
@@ -102,6 +106,23 @@ export const assertLiveDebuggerBuildOutput = (
             'Instrumented build did not report any Live Debugger instrumentation.',
         );
     }
+
+    // The runner has every instrumented build write its symbols. The check reads
+    // what the build reports rather than the file: every compilation of a
+    // multi-compiler build, such as web-ui's, writes its own symbols to the same
+    // path. A compilation that can't write them warns about it.
+    const writtenFileCounts = Array.from(
+        result.output.matchAll(SYMBOLS_WRITTEN_PATTERN),
+        (match) => {
+            return Number(match[1] ?? 0);
+        },
+    );
+    const hasWrittenSymbols = writtenFileCounts.some((fileCount) => fileCount > 0);
+    if (!hasWrittenSymbols) {
+        throw new CanaryCommandError(
+            'Instrumented build did not report writing Live Debugger symbols for any file.',
+        );
+    }
 };
 
 // The hook that the catch block of every instrumented function calls, as a bare
@@ -154,9 +175,8 @@ export const assertLiveDebuggerArtifacts = async (
     }
 };
 
-// The files in the symbols that a build wrote to `symbolsPath`, through
-// DD_LIVE_DEBUGGER_SYMBOLS_PATH. They have a top-level scope for each file with an
-// instrumented function.
+// The files in the symbols that a build wrote to `symbolsPath`. They have a
+// top-level scope for each file with an instrumented function.
 const readSymbolSourceFiles = async (symbolsPath: string): Promise<string[]> => {
     if (!existsSync(symbolsPath)) {
         throw new CanaryCommandError(
@@ -174,18 +194,6 @@ const readSymbolSourceFiles = async (symbolsPath: string): Promise<string[]> => 
         const sourceFile = isJsonObject(scope) ? scope.source_file : undefined;
         return typeof sourceFile === 'string' ? [sourceFile] : [];
     });
-};
-
-// Checks that an instrumented build wrote symbols, and that they list functions.
-// Live Debugger warns about the functions it leaves out, which
-// assertLiveDebuggerBuildOutput checks.
-export const assertLiveDebuggerSymbols = async (symbolsPath: string): Promise<void> => {
-    const sourceFiles = await readSymbolSourceFiles(symbolsPath);
-    if (sourceFiles.length === 0) {
-        throw new CanaryCommandError(
-            `Instrumented build's Live Debugger symbols in ${symbolsPath} contain no function.`,
-        );
-    }
 };
 
 // Live Debugger skips files whose extension it isn't configured for, without an
