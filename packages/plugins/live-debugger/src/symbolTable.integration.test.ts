@@ -49,7 +49,8 @@ type TableFunction = {
 const APP_DIR = 'app';
 const VIRTUAL_PEER_PATH = '.yarn/__virtual__/peer-virtual-0123456789/1/packages/peer/index.js';
 const XPACK_BUNDLERS: BundlerName[] = ['webpack', 'rspack'];
-const PROBE_CALL_RX = /\$dd_probes\((['"`])(.*?)\1\)/g;
+const PROBE_CALL_RX =
+    /(?<![\w$.])globalThis\s*(?:(?:\?\.|\.)\s*\$dd\s*(?:\?\.|\.)|\.\s*\$dd\s*&&\s*(?:globalThis\s*\.\s*)?\$dd\s*\.)\s*([A-Za-z][A-Za-z0-9_]{11})(?![\w$])/g;
 // The readable IDs of some of the fixture's functions, with paths relative to the repository root.
 const EXPECTED_FUNCTIONS = [
     { readableId: 'app/src/math.js;add', sourceFile: 'app/src/math.js', name: 'add' },
@@ -273,7 +274,7 @@ const getOutputFunctionIds = async (outDir: string) => {
     const contents = files.map((file) => readFileSync(file));
     const functionIds = contents.flatMap((content) => {
         const matches = content.matchAll(PROBE_CALL_RX);
-        return [...matches].map(([, , functionId]) => functionId);
+        return [...matches].map(([, functionId]) => functionId);
     });
     return [...new Set(functionIds)].sort();
 };
@@ -515,7 +516,7 @@ describe('Live Debugger symbol table', () => {
         test('Should pass hashes of readable IDs relative to the repository root.', () => {
             const functionIds = outputFunctionIds[bundlerName] ?? [];
             const unhashedFunctionIds = functionIds.filter(
-                (functionId) => !/^[\w-]{12}$/.test(functionId),
+                (functionId) => !/^[A-Za-z][A-Za-z0-9_]{11}$/.test(functionId),
             );
             const expectedFunctionIds = EXPECTED_FUNCTIONS.map(({ readableId }) =>
                 hashFunctionId(readableId),
@@ -755,7 +756,7 @@ describe('Live Debugger symbol table', () => {
         });
     });
     // Minifiers rewrite the injected code and don't map every token, like web-ui's production builds.
-    // With Exception Replay, `$dd_catch` instead of `$dd_throw` marks the end of each function.
+    // With Exception Replay, `$dc.<id>` instead of `.$ddt` marks the end of each function.
     describe.each([{ exceptionReplay: false }, { exceptionReplay: true }])(
         'rspack | minified production build, exceptionReplay: $exceptionReplay',
         ({ exceptionReplay }) => {

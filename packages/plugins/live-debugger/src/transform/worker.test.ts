@@ -99,12 +99,14 @@ describe('live-debugger built worker', () => {
             filePath: '/repo/src/greet.js',
             repositoryRoot: '/repo',
             hasUndefinedTopLevelThis: false,
+            supportsOptionalChaining: true,
         };
         const unchangedTask: LiveDebuggerWorkerTask = {
             code: 'export const VERSION = "1.0.0";\n',
             filePath: '/repo/src/version.js',
             repositoryRoot: '/repo',
             hasUndefinedTopLevelThis: false,
+            supportsOptionalChaining: true,
         };
 
         try {

@@ -3,25 +3,25 @@
 // Copyright 2019-Present Datadog, Inc.
 
 import { instrument } from '@datadog/js-instrumentation-wasm';
-import { LIVE_DEBUGGER_CATCH_FUNCTION, LIVE_DEBUGGER_PROBES_FUNCTION } from '@dd/core/constants';
+import { LIVE_DEBUGGER_CATCH_GLOBAL, LIVE_DEBUGGER_PROBES_GLOBAL } from '@dd/core/constants';
 
 import { buildTransformOptions } from './transform';
 
-const FUNCTION_ID = 'src/utils.js;f';
-const PROBE_CALL = `${LIVE_DEBUGGER_PROBES_FUNCTION}('${FUNCTION_ID}')`;
-const CATCH_CALL = `${LIVE_DEBUGGER_CATCH_FUNCTION}('${FUNCTION_ID}', e, this)`;
+const FUNCTION_ID = 'AaBbCcDdEeF1';
+const PROBE_CALL = `globalThis.${LIVE_DEBUGGER_PROBES_GLOBAL}?.${FUNCTION_ID}?.()`;
+const CATCH_CALL = `globalThis.${LIVE_DEBUGGER_CATCH_GLOBAL}?.${FUNCTION_ID}(e, p)`;
 
 describe('Privacy transform', () => {
     const transformOptions = buildTransformOptions('(v) => v', 'rspack');
 
     const cases = [
         {
-            description: 'a probe call sharing its line with application strings',
+            description: 'a probe lookup sharing its line with application strings',
             code: `function f(label = 'default') { let p = ${PROBE_CALL}; return label + 'suffix'; }`,
             expected: { keepsProbeCall: true, keepsCatchCall: false, dictionarySize: 2 },
         },
         {
-            description: 'a probe call in a nested function',
+            description: 'a probe lookup in a nested function',
             code: `const outer = () => function f() { let p = ${PROBE_CALL}; return 'value'; };`,
             expected: { keepsProbeCall: true, keepsCatchCall: false, dictionarySize: 1 },
         },
@@ -31,14 +31,14 @@ describe('Privacy transform', () => {
             expected: { keepsProbeCall: false, keepsCatchCall: true, dictionarySize: 1 },
         },
         {
-            description: 'a function ID passed to another function',
+            description: 'an application string passed to another function',
             code: `function f() { track('${FUNCTION_ID}'); }`,
             expected: { keepsProbeCall: false, keepsCatchCall: false, dictionarySize: 1 },
         },
     ];
 
     test.each(cases)(
-        'should only skip Live Debugger function IDs for $description',
+        'should leave identifier-keyed Live Debugger hooks untouched for $description',
         ({ code, expected }) => {
             const result = instrument({ id: '/src/utils.js', code }, transformOptions);
             const keepsProbeCall = result.code.includes(PROBE_CALL);

@@ -25,7 +25,7 @@ describe('Transform invariants', () => {
         {
             description: 'ignore the trailing return report after an exit',
             input: 'function f(x) { switch (x) { default: return 1; } }',
-            output: 'function f(x) { switch (x) { default: return 1; } if ($dd_p0) $dd_return($dd_p0, undefined, this); }',
+            output: 'function f(x) { switch (x) { default: return 1; } ;$dd_p0?.(); }',
             expected: [],
         },
         {

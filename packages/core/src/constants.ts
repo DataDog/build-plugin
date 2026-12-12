@@ -30,12 +30,12 @@ export const ENV_VAR_REQUESTED_BUNDLERS = 'PLAYWRIGHT_REQUESTED_BUNDLERS';
 
 export const HOST_NAME = 'datadog-build-plugins';
 
-// Global function that Live Debugger instrumentation calls at the start of
-// every instrumented function, with the function's ID as its only argument.
-export const LIVE_DEBUGGER_PROBES_FUNCTION = '$dd_probes';
+// Global registry of entry factories that Live Debugger instrumentation reads
+// at the start of every instrumented function (`globalThis.$dd?.<id>`).
+// Undefined when no probes are active.
+export const LIVE_DEBUGGER_PROBES_GLOBAL = '$dd';
 
-// Global function that Live Debugger instrumentation calls, when Exception
-// Replay is enabled, for every exception that leaves an instrumented function,
-// with the function's ID as its first argument and the invocation handle as
-// its last.
-export const LIVE_DEBUGGER_CATCH_FUNCTION = '$dd_catch';
+// Global Proxy that Live Debugger instrumentation calls, when Exception Replay
+// is enabled, for every exception that leaves an instrumented function
+// (`globalThis.$dc?.<id>?.(...)`).
+export const LIVE_DEBUGGER_CATCH_GLOBAL = '$dc';

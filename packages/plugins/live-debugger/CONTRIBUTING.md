@@ -28,33 +28,36 @@ A few invariants to keep in mind when changing the transform:
 
 -   **Lazy peer dependencies**: Babel packages and `magic-string` are optional peer dependencies. Keep them lazy-loaded so consumers who don't use Live Debugger don't need them installed.
 -   **Source maps**: Changes to wrappers, returns, or error handling should preserve source maps (see [`src/sourcemap.integration.test.ts`](./src/sourcemap.integration.test.ts)).
--   **Dormant path and RUM privacy**: Keep `$dd_probes` and `$dd_catch` as bare identifier calls guarded by `globalThis.$dd_probes &&` / `globalThis.$dd_catch`, with ES2015-compatible output and no extra string literals besides the function ID. RUM privacy relies on this form to leave function IDs inline, and avoiding `typeof` / optional chaining keeps the dormant path fast and compatible with older targets.
--   **Symbol scan markers**: Every instrumented function must have one `$dd_probes` call at the start and one `$dd_throw` (or `$dd_catch`) call at the end, anchored to the body's braces.
+-   **Dormant path and RUM privacy**: Keep `$dd` and `$dc` lookups as identifier property accesses guarded by `globalThis.$dd` / `globalThis.$dc` (`globalThis.$dd?.<id>?.(...)` on ES2020+ targets, falling back to `globalThis.$dd && $dd.<id>` on older targets). Function IDs are valid JS identifiers with zero string literals, so RUM privacy leaves them untouched without needing call-argument exclusions.
+-   **Symbol scan markers**: Every instrumented function must have one `globalThis.$dd?.<id>` (or `globalThis.$dd && $dd.<id>`) lookup at the start and one `catch(e){...$ddt(e` (or `globalThis.$dc?.<id>?.(` / `globalThis.$dc && $dc.<id> && $dc.<id>(`) call at the end, anchored to the body's braces.
 
 ## Hook contract
 
 The generated code calls these runtime globals provided by the Browser Debugger SDK:
 
 ```js
-$dd_probes(functionId)
-$dd_entry(probes, self, args?)
-$dd_return(handle, value?, locals?, args?, self?)
-$dd_throw(handle, error, args?, self?)
-// Replaces $dd_throw when exceptionReplay is enabled
-$dd_catch(functionId, error, self, args, handle)
+// Registry of active entry factories (`undefined` when no probes are active)
+globalThis.$dd?.<functionId>?.(args?, self?) // -> handle | undefined
+
+// Per-invocation callable return handle, with a throw method attached
+handle(value?, frame?, self?) // -> value
+handle.$ddt(error, args?, self?)
+
+// Replaces handle.$ddt when exceptionReplay is enabled (Proxy mapping functionId -> catch handler)
+globalThis.$dc?.<functionId>?.(error, handle, args?, self?)
 ```
 
-Optional trailing arguments are omitted when unused, or passed as `void 0` when a later argument is present. `$dd_return` and `$dd_throw` omit `this` and `args` unless they may have changed (reassigned parameters, `arguments`/`eval`, or the `$dd_t` receiver alias in derived constructors). Changing hook signatures is a breaking change that must be released together with the Browser Debugger SDK.
+Optional trailing arguments are omitted when unused, or passed as `0` when a later argument is present (`0` is a falsy placeholder for `args` or `frame`; `value` and `self` are never falsy-coerced). `handle(...)` combines in-scope locals and reassigned parameters into one `frame` object, which the SDK partitions using the entry argument keys. `handle(...)` and `handle.$ddt(...)` omit `self` and reassigned parameters unless they may have changed (reassigned parameters, `arguments`/`eval`, or the `$dd_t` receiver alias in derived constructors). Changing hook signatures is a breaking change that must be released together with the Browser Debugger SDK.
 
 ## Function IDs
 
-Every instrumented function gets an opaque 12-character ID: the start of the base64url SHA-256 of a readable ID (`<repo-relative-path>;<qualified-name>`, with `#<n>` for duplicates in the same file). See [`src/transform/functionId.ts`](./src/transform/functionId.ts).
+Every instrumented function gets an opaque 12-character JS identifier derived from SHA-256 of a readable ID (`<repo-relative-path>;<qualified-name>`, with `#<n>` for duplicates in the same file): first character in `[A-Za-z]`, remaining 11 in `[A-Za-z0-9_]`. See [`src/transform/functionId.ts`](./src/transform/functionId.ts).
 
 Outside the plugin, IDs are opaque and mapped back to files and names via the uploaded symbols. Changing the hash or readable ID format changes every function's ID across builds.
 
 ## Symbols
 
-After a production build, [`src/symbol-table`](./src/symbol-table) scans emitted JS chunks for `$dd_probes` and `$dd_throw`/`$dd_catch` pairs, resolves line ranges from final source maps, restores file paths and display names from bundler-cached readable IDs, and uploads them to Datadog's Symbol Database. Errors log warnings and never fail the build.
+After a production build, [`src/symbol-table`](./src/symbol-table) scans emitted JS chunks for `$dd.<id>` and `.$ddt`/`$dc.<id>` pairs, resolves line ranges from final source maps, restores file paths and display names from bundler-cached readable IDs, and uploads them to Datadog's Symbol Database. Errors log warnings and never fail the build.
 
 To inspect the generated symbols locally without waiting on an upload:
 

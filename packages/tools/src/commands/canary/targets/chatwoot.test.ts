@@ -20,8 +20,8 @@ const CHATWOOT_ROOT = '/chatwoot';
 const getInstrumentedFunction = (functionId: string): string => {
     return [
         'function f() {',
-        `  let $dd_p = globalThis.$dd_probes !== void 0 && $dd_probes('${functionId}');`,
-        '  try { return 1; } catch ($dd_e) { if ($dd_p) $dd_throw($dd_p, $dd_e); throw $dd_e; }',
+        `  let $dd_p0 = globalThis.$dd?.${functionId}?.(0, this);`,
+        '  try { return 1; } catch ($dd_e) { throw $dd_p0?.$ddt($dd_e), $dd_e; }',
         '}',
     ].join('\n');
 };

@@ -23,13 +23,14 @@ import type { BenchVariant, BrowserBenchApi, SdkBuild } from './types';
 declare global {
     var ddBench: Record<BenchVariant, BrowserBenchApi> | undefined;
     var crossOriginIsolated: boolean;
-    var $dd_probes: (functionId: string) => unknown[] | undefined;
+    var $dd: Record<string, unknown> | undefined;
     var DD_DEBUGGER:
         | {
               version: string;
               init: (configuration: {
                   clientToken: string;
                   service: string;
+                  version: string;
                   site?: string;
                   proxy?: string;
                   pollInterval?: number;
@@ -48,7 +49,7 @@ const BENCH_OPTIONS = {
 };
 
 // The Browser Debugger SDK is published to the CDN on every commit to master, so the
-// benchmark exercises the real, shipped $dd_probes / $dd_entry / $dd_return / $dd_throw
+// benchmark exercises the real, shipped `$dd` probe registry
 // instead of a hand-written stub that could silently drift from the SDK.
 const SDK_BUNDLE_URL = 'https://www.datadoghq-browser-agent.com/us1/v7/datadog-debugger.js';
 // Cache the vendored SDK bundle under the build's dist/ folder so it inherits the repo's
@@ -216,20 +217,21 @@ const installRealDebuggerSdk = async (page: Page, bundlePath: string) => {
     await page.addInitScript({ path: bundlePath });
 };
 
-// Initialize the real SDK dormant (no active probes), wiring the production $dd_probes /
-// $dd_entry / $dd_return / $dd_throw. Called after the page has loaded rather than from a
+// Initialize the real SDK dormant (no active probes), leaving `globalThis.$dd` undefined.
+// Called after the page has loaded rather than from a
 // document_start init script: init() starts the probe-delivery poll, and a fetch fired that
 // early escapes Playwright route interception in Firefox (it hits the network and the SDK
 // logs a "Delivery API poll error"). Initializing post-load fires the poll while interception
 // is reliably active in every browser. `proxyOrigin` is the page origin, keeping the poll
 // same-origin (no CORS preflight). The instrumented workloads only run later (in
-// runBenchPair), so $dd_probes is the real getProbes for every measured call even though init
+// runBenchPair), so the SDK is initialized and dormant for every measured call even though init
 // happens after the bundle has loaded.
 const initRealDebuggerSdk = async (page: Page, proxyOrigin: string) => {
     await page.evaluate((proxy) => {
         globalThis.DD_DEBUGGER?.init({
             clientToken: 'pub00000000000000000000000000000000',
             service: 'live-debugger-runtime-bench',
+            version: '1.0.0',
             site: 'datadoghq.com',
             proxy,
             // One day: only the initial poll fires, avoiding re-poll noise mid-measurement.
@@ -295,13 +297,10 @@ describe('Live Debugger Runtime Benchmark', () => {
 
         // Confirm the real SDK loaded and is dormant (no active probes) before measuring.
         const sdkState = await page.evaluate(() => {
-            const probesForAbsentFunction = globalThis.$dd_probes(
-                'live-debugger-runtime-bench;__absent__',
-            );
             return {
                 hasSdk: typeof globalThis.DD_DEBUGGER !== 'undefined',
                 version: globalThis.DD_DEBUGGER?.version,
-                dormant: probesForAbsentFunction === undefined,
+                dormant: globalThis.$dd === undefined,
             };
         });
         expect(sdkState.hasSdk).toBe(true);

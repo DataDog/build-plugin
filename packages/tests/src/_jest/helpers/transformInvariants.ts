@@ -12,7 +12,7 @@ import { Linter } from 'eslint';
 
 // The fall-through report Live Debugger appends at the end of a function body can
 // follow a statement that already exits the function, which is harmless.
-const TRAILING_RETURN_REPORT = /^if \(\$dd_p\d+\) \$dd_return\(/;
+const TRAILING_RETURN_REPORT = /^;?\$dd_p\d+(?:\?\.|&&\$dd_p\d+)\(/;
 const PURE_ANNOTATION = /^\s*[#@]__PURE__\s*$/;
 
 const linter = new Linter();
