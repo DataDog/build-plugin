@@ -434,6 +434,7 @@ export function transformCode(options: TransformOptions): TransformResult {
                     const thisSource = getThisSource(path, babelTypes);
                     const hasUndefinedThis =
                         thisSource === 'namespace-or-enum' ||
+                        thisSource === 'derived-constructor-parameters' ||
                         (thisSource === 'top-level' && hasUndefinedModuleThis);
                     const receiverArg = getReceiverArg(useThisAlias, hasUndefinedThis);
 
@@ -893,6 +894,10 @@ function getDerivedConstructor(
     return undefined;
 }
 
+/**
+ * The derived constructor whose `this` an arrow function reads through the `$dd_t` alias the
+ * constructor's body declares. Arrows in its parameters can't see the alias; see getThisSource.
+ */
 function getDerivedConstructorForLexicalThis(
     path: BabelPath,
     typesModule: BabelTypesModule,
@@ -901,11 +906,12 @@ function getDerivedConstructorForLexicalThis(
         return undefined;
     }
 
+    let child: BabelTypes.Node = path.node;
     let current = path.parentPath;
     while (current) {
         const node = current.node;
         if (typesModule.isClassMethod(node) && node.kind === 'constructor') {
-            if (!isDerivedClassMethod(current, typesModule)) {
+            if (!isDerivedClassMethod(current, typesModule) || node.body !== child) {
                 return undefined;
             }
 
@@ -919,6 +925,7 @@ function getDerivedConstructorForLexicalThis(
 
         if (typesModule.isFunction(node)) {
             if (typesModule.isArrowFunctionExpression(node)) {
+                child = node;
                 current = current.parentPath;
                 continue;
             }
@@ -926,6 +933,7 @@ function getDerivedConstructorForLexicalThis(
             return undefined;
         }
 
+        child = node;
         current = current.parentPath;
     }
 
@@ -940,8 +948,10 @@ function getDerivedConstructorForLexicalThis(
  * warning's position in injected code back to the source, it also warns SOURCEMAP_ERROR. Vite
  * hides the first warning but shows the second. `void 0` is also passed where esbuild rejects
  * `this` as an error: in the body of a TypeScript namespace or enum, which TypeScript compiles
- * into a function called without a receiver, and in the parameters of a function there. Unlike
- * `undefined`, `void 0` can't refer to a local variable.
+ * into a function called without a receiver, and in the parameters of a function there. It's
+ * passed in the parameters of a derived constructor too, where reading `this` throws until
+ * `super()` returns, so arrows there don't report their receiver even when they run later.
+ * Unlike `undefined`, `void 0` can't refer to a local variable.
  */
 function getReceiverArg(useThisAlias: boolean, hasUndefinedThis: boolean): string {
     if (useThisAlias) {
@@ -959,8 +969,11 @@ function getReceiverArg(useThisAlias: boolean, hasUndefinedThis: boolean): strin
  * - 'top-level': the file's top-level `this`.
  * - 'namespace-or-enum': the body of a TypeScript namespace or enum, where esbuild rejects
  *   `this`. That includes the parameters of a function there, though they get its `this`.
+ * - 'derived-constructor-parameters': the parameters of a derived constructor. Reading `this`
+ *   there throws until `super()` returns, and the `$dd_t` alias its body declares for arrows in
+ *   it is out of scope.
  */
-type ThisSource = 'bound' | 'top-level' | 'namespace-or-enum';
+type ThisSource = 'bound' | 'top-level' | 'namespace-or-enum' | 'derived-constructor-parameters';
 
 function getThisSource(
     path: BabelPath<BabelTypes.Function>,
@@ -984,6 +997,15 @@ function getThisSource(
             return 'namespace-or-enum';
         }
         if (isParameterOf(node, child, typesModule)) {
+            // An arrow in the parameters of a function there gets the function's `this` instead.
+            if (
+                !isInParameters &&
+                typesModule.isClassMethod(node) &&
+                node.kind === 'constructor' &&
+                isDerivedClassMethod(current, typesModule)
+            ) {
+                return 'derived-constructor-parameters';
+            }
             isInParameters = true;
         } else if (bindsThisFor(node, child, typesModule)) {
             return 'bound';
