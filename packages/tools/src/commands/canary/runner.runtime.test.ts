@@ -69,6 +69,8 @@ const createPhase = (): CanaryPhase => ({
     }),
     assertBuildOutput: () => undefined,
     assertArtifacts: async () => undefined,
+    getSymbolsPath: (_root, variant) => path.resolve(TEST_ROOT, `${variant}-symbols.json`),
+    assertSymbols: async () => undefined,
     runtime: {
         getServeRoot: (_root, variant) => path.resolve(TEST_ROOT, variant),
         immutablePaths: /^\/assets\//,

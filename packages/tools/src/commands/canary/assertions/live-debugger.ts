@@ -3,11 +3,21 @@
 // Copyright 2019-Present Datadog, Inc.
 
 import { existsSync, readFile } from '@dd/core/helpers/fs';
+import { stripVTControlCharacters } from 'util';
 
-import type { JsonObject } from '../files';
 import { isJsonObject, readJsonObject } from '../files';
 import { CanaryCommandError } from '../runner';
 import type { CanaryVariant, CommandResult } from '../types';
+
+// How a phase's instrumented builds use Live Debugger, which the canary checks.
+export type LiveDebuggerExpectations = {
+    // Whether instrumented functions report the exceptions that leave them to
+    // Exception Replay, through `$dd_catch`, instead of to probes, through `$dd_throw`.
+    exceptionReplay: boolean;
+    // Whether the build emits source maps. Without them, the symbols have no line
+    // numbers, and Live Debugger warns about it.
+    sourceMaps: boolean;
+};
 
 const ERROR_MARKERS = [
     'Instrumentation Error in ',
@@ -15,9 +25,43 @@ const ERROR_MARKERS = [
     'Invalid configuration for datadog-live-debugger-plugin',
 ];
 
+// A warning from Live Debugger, as a build prints it: `[warn|vite|live-debugger] ...`,
+// or with the build's name, `[main build|warn|rspack|live-debugger] ...`.
+const WARNING_PATTERN = /\[(?:[^[\]|]*\|)?warn\|[^[\]|]+\|live-debugger(?:>[^[\]]*)?\] (.+)/g;
+
+// Every instrumented canary build logs these: the canary doesn't upload symbols,
+// and doesn't add RUM's debug IDs to its builds.
+const EXPECTED_WARNINGS = [
+    /^Not uploading Live Debugger symbols: /,
+    /^Live Debugger symbols: \d+ chunk\(s\) have no debug ID, /,
+];
+const NO_SOURCE_MAP_WARNING = /^Live Debugger symbols: \d+ chunk\(s\) have no source map, /;
+
+// The warnings in a build's output that its expectations don't account for, such
+// as symbols that leave out functions.
+const getUnexpectedWarnings = (
+    output: string,
+    { sourceMaps }: LiveDebuggerExpectations,
+): string[] => {
+    const expectedWarnings = sourceMaps
+        ? EXPECTED_WARNINGS
+        : [...EXPECTED_WARNINGS, NO_SOURCE_MAP_WARNING];
+    const plainOutput = stripVTControlCharacters(output);
+    const warnings = new Set<string>();
+    for (const [, message = ''] of plainOutput.matchAll(WARNING_PATTERN)) {
+        const warning = message.trim();
+        const isExpected = expectedWarnings.some((pattern) => pattern.test(warning));
+        if (!isExpected) {
+            warnings.add(warning);
+        }
+    }
+    return Array.from(warnings);
+};
+
 export const assertLiveDebuggerBuildOutput = (
     result: CommandResult,
     variant: CanaryVariant,
+    expectations: LiveDebuggerExpectations,
 ): void => {
     for (const marker of ERROR_MARKERS) {
         if (result.output.includes(marker)) {
@@ -25,6 +69,14 @@ export const assertLiveDebuggerBuildOutput = (
                 `${variant} build reported a Live Debugger error containing "${marker}".`,
             );
         }
+    }
+
+    const unexpectedWarnings = getUnexpectedWarnings(result.output, expectations);
+    if (unexpectedWarnings.length > 0) {
+        const warnings = unexpectedWarnings.join(' ');
+        throw new CanaryCommandError(
+            `${variant} build logged Live Debugger warnings that the canary doesn't expect: ${warnings}`,
+        );
     }
 
     const summaryPattern =
@@ -52,29 +104,67 @@ export const assertLiveDebuggerBuildOutput = (
     }
 };
 
+// The hook that the catch block of every instrumented function calls, as a bare
+// call of a global: Exception Replay's `$dd_catch`, or else `$dd_throw`.
+const CATCH_HOOK_CALL = /(?<![\w$.])\$dd_catch\s*\(/;
+const THROW_HOOK_CALL = /(?<![\w$.])\$dd_throw\s*\(/;
+
+const getExceptionHooks = (exceptionReplay: boolean) => {
+    const catchHook = { name: '$dd_catch', call: CATCH_HOOK_CALL };
+    const throwHook = { name: '$dd_throw', call: THROW_HOOK_CALL };
+    return exceptionReplay
+        ? { expected: catchHook, unexpected: throwHook }
+        : { expected: throwHook, unexpected: catchHook };
+};
+
+// Checks that the build instrumented functions, and that they report exceptions
+// the way the build's exceptionReplay option says.
 export const assertLiveDebuggerArtifacts = async (
     filePaths: string[],
     variant: CanaryVariant,
+    { exceptionReplay }: LiveDebuggerExpectations,
 ): Promise<void> => {
     if (variant === 'control') {
         return;
     }
 
+    const hooks = getExceptionHooks(exceptionReplay);
+    let hasRuntimeMarker = false;
+    let hasExpectedHook = false;
     for (const filePath of filePaths) {
         const content = await readFile(filePath);
-        if (content.includes('$dd_probes')) {
-            return;
+        if (hooks.unexpected.call.test(content)) {
+            throw new CanaryCommandError(
+                `${filePath} calls ${hooks.unexpected.name}, which builds with exceptionReplay: ${exceptionReplay} don't.`,
+            );
         }
+        hasRuntimeMarker ||= content.includes('$dd_probes');
+        hasExpectedHook ||= hooks.expected.call.test(content);
     }
 
-    throw new CanaryCommandError(
-        'Instrumented build output does not contain the Live Debugger runtime marker.',
-    );
+    if (!hasRuntimeMarker) {
+        throw new CanaryCommandError(
+            'Instrumented build output does not contain the Live Debugger runtime marker.',
+        );
+    }
+    if (!hasExpectedHook) {
+        throw new CanaryCommandError(
+            `Instrumented build output never calls ${hooks.expected.name}, which every instrumented function calls with exceptionReplay: ${exceptionReplay}.`,
+        );
+    }
 };
 
-// The files of a symbols dump, which has a top-level scope for each file with an
+// The files in the symbols that a build wrote to `symbolsPath`, through
+// DD_LIVE_DEBUGGER_SYMBOLS_PATH. They have a top-level scope for each file with an
 // instrumented function.
-const getSymbolSourceFiles = (symbols: JsonObject, symbolsPath: string): string[] => {
+const readSymbolSourceFiles = async (symbolsPath: string): Promise<string[]> => {
+    if (!existsSync(symbolsPath)) {
+        throw new CanaryCommandError(
+            `Instrumented build did not write Live Debugger symbols to ${symbolsPath}.`,
+        );
+    }
+
+    const symbols = await readJsonObject(symbolsPath);
     const { scopes } = symbols;
     if (!Array.isArray(scopes)) {
         throw new CanaryCommandError(`${symbolsPath} does not contain a list of scopes.`);
@@ -86,29 +176,28 @@ const getSymbolSourceFiles = (symbols: JsonObject, symbolsPath: string): string[
     });
 };
 
+// Checks that an instrumented build wrote symbols, and that they list functions.
+// Live Debugger warns about the functions it leaves out, which
+// assertLiveDebuggerBuildOutput checks.
+export const assertLiveDebuggerSymbols = async (symbolsPath: string): Promise<void> => {
+    const sourceFiles = await readSymbolSourceFiles(symbolsPath);
+    if (sourceFiles.length === 0) {
+        throw new CanaryCommandError(
+            `Instrumented build's Live Debugger symbols in ${symbolsPath} contain no function.`,
+        );
+    }
+};
+
 // Live Debugger skips files whose extension it isn't configured for, without an
 // error. A target that adds an extension, such as `.vue`, checks that the build
 // instrumented at least one function from such a file. Function IDs don't say
-// which file a function is in, so the check reads the symbols that the build
-// wrote to `symbolsPath`, through DD_LIVE_DEBUGGER_SYMBOLS_PATH. Like Live
+// which file a function is in, so the check reads the build's symbols. Like Live
 // Debugger, it matches extensions case-insensitively.
 export const assertSymbolsIncludeFileExtension = async (
     symbolsPath: string,
-    variant: CanaryVariant,
     extension: string,
 ): Promise<void> => {
-    if (variant === 'control') {
-        return;
-    }
-
-    if (!existsSync(symbolsPath)) {
-        throw new CanaryCommandError(
-            `Instrumented build did not write Live Debugger symbols to ${symbolsPath}.`,
-        );
-    }
-
-    const symbols = await readJsonObject(symbolsPath);
-    const sourceFiles = getSymbolSourceFiles(symbols, symbolsPath);
+    const sourceFiles = await readSymbolSourceFiles(symbolsPath);
     const normalizedExtension = extension.toLowerCase();
     const hasFile = sourceFiles.some((sourceFile) => {
         return sourceFile.toLowerCase().endsWith(normalizedExtension);

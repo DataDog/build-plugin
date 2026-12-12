@@ -2,6 +2,10 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
+import { isInsideDirectory } from '@dd/live-debugger-plugin/transform/functionIdPath';
+
+import { INSTRUMENTED_VARIANTS } from '../types';
+
 import { containsLinkReference, createWebUiPhase } from './web-ui';
 
 describe('web-ui canary target', () => {
@@ -55,6 +59,18 @@ describe('web-ui canary target', () => {
         expect(build.args).toEqual(expect.arrayContaining(['--clean', '--no-validate']));
         expect(validation?.args).toEqual(expect.arrayContaining(['--no-build', '--validate']));
     });
+
+    test.each(INSTRUMENTED_VARIANTS)(
+        'should have the %s build write its symbols outside the Rspack output directory',
+        (variant) => {
+            const phase = createWebUiPhase('federated');
+            const symbolsPath = phase.getSymbolsPath('/web-ui', variant);
+
+            // build-spa sets Rspack's output path to public/static, which Live Debugger
+            // checks, and writes every entry and chunk below it.
+            expect(isInsideDirectory(symbolsPath, '/web-ui/public/static')).toBe(false);
+        },
+    );
 
     test('should use the dynamic split-deploys preset for the federated phase', () => {
         const phase = createWebUiPhase('federated');

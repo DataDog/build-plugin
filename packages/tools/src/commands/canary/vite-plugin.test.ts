@@ -99,4 +99,17 @@ describe('Vite plugin canary helpers', () => {
             defaultConfig.replace('./vite.config.mts', './vite.config.ts'),
         );
     });
+
+    test('should leave Exception Replay off unless a target turns it on', () => {
+        const defaultConfig = getCanaryViteConfig('./vite.config.mts');
+        const offConfig = getCanaryViteConfig('./vite.config.mts', { exceptionReplay: false });
+        const onConfig = getCanaryViteConfig('./vite.config.mts', {
+            additionalFileExtensions: ['.vue'],
+            exceptionReplay: true,
+        });
+
+        expect(defaultConfig).not.toContain('exceptionReplay');
+        expect(offConfig).toBe(defaultConfig);
+        expect(onConfig).toMatch(/\n {20}fileExtensions: \[.*\],\n {20}exceptionReplay: true,\n/);
+    });
 });
