@@ -1,6 +1,7 @@
 // Unless explicitly stated otherwise all files in this repository are licensed under the MIT License.
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
+
 import { mkdir, outputFile, outputJson, rm } from '@dd/core/helpers/fs';
 import type { BundlerName, Logger, Output } from '@dd/core/types';
 import { getLoggerFactory } from '@dd/factory/helpers/logger';
