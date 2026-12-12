@@ -2,7 +2,9 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
+import { LIVE_DEBUGGER_CATCH_FUNCTION } from '@dd/core/constants';
 import { existsSync, readFile } from '@dd/core/helpers/fs';
+import { LIVE_DEBUGGER_THROW_FUNCTION } from '@dd/live-debugger-plugin/constants';
 import { stripVTControlCharacters } from 'util';
 
 import { isJsonObject, readJsonObject } from '../files';
@@ -111,12 +113,10 @@ export const assertLiveDebuggerBuildOutput = (
     // what the build reports rather than the file: every compilation of a
     // multi-compiler build, such as web-ui's, writes its own symbols to the same
     // path. A compilation that can't write them warns about it.
-    const writtenFileCounts = Array.from(
-        result.output.matchAll(SYMBOLS_WRITTEN_PATTERN),
-        (match) => {
-            return Number(match[1] ?? 0);
-        },
-    );
+    const writtenSymbols = result.output.matchAll(SYMBOLS_WRITTEN_PATTERN);
+    const writtenFileCounts = Array.from(writtenSymbols, (match) => {
+        return Number(match[1] ?? 0);
+    });
     const hasWrittenSymbols = writtenFileCounts.some((fileCount) => fileCount > 0);
     if (!hasWrittenSymbols) {
         throw new CanaryCommandError(
@@ -125,14 +125,25 @@ export const assertLiveDebuggerBuildOutput = (
     }
 };
 
-// The hook that the catch block of every instrumented function calls, as a bare
-// call of a global: Exception Replay's `$dd_catch`, or else `$dd_throw`.
-const CATCH_HOOK_CALL = /(?<![\w$.])\$dd_catch\s*\(/;
-const THROW_HOOK_CALL = /(?<![\w$.])\$dd_throw\s*\(/;
+// A bare call of the global function `name`. Like Live Debugger's own scan of
+// its markers, it skips member accesses, other identifiers that end with the
+// name, and function declarations.
+const getBareCallPattern = (name: string): RegExp => {
+    const escapedName = name.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&');
+    return new RegExp(`(?<![\\w$.])(?<!\\bfunction\\s*\\*?\\s*)${escapedName}\\s*\\(`);
+};
 
+// The hook that the catch block of every instrumented function calls: Exception
+// Replay's, or else the one that reports the exception to probes.
 const getExceptionHooks = (exceptionReplay: boolean) => {
-    const catchHook = { name: '$dd_catch', call: CATCH_HOOK_CALL };
-    const throwHook = { name: '$dd_throw', call: THROW_HOOK_CALL };
+    const catchHook = {
+        name: LIVE_DEBUGGER_CATCH_FUNCTION,
+        call: getBareCallPattern(LIVE_DEBUGGER_CATCH_FUNCTION),
+    };
+    const throwHook = {
+        name: LIVE_DEBUGGER_THROW_FUNCTION,
+        call: getBareCallPattern(LIVE_DEBUGGER_THROW_FUNCTION),
+    };
     return exceptionReplay
         ? { expected: catchHook, unexpected: throwHook }
         : { expected: throwHook, unexpected: catchHook };

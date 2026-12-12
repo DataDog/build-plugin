@@ -68,7 +68,9 @@ describe('web-ui canary target', () => {
 
             // build-spa sets Rspack's output path to public/static, which Live Debugger
             // checks, and writes every entry and chunk below it.
-            expect(isInsideDirectory(symbolsPath, '/web-ui/public/static')).toBe(false);
+            const isInOutput = isInsideDirectory(symbolsPath, '/web-ui/public/static');
+
+            expect(isInOutput).toBe(false);
         },
     );
 

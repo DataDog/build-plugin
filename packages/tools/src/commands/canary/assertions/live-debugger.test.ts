@@ -94,7 +94,8 @@ const captureBuildOutput = async (
         bundler: { name: bundlerName, version: '1.0.0' },
         metadata: { name: buildName },
     });
-    const getLogger = getLoggerFactory(data, getMockStores(), 'info');
+    const stores = getMockStores();
+    const getLogger = getLoggerFactory(data, stores, 'info');
     try {
         const log = getLogger(PLUGIN_NAME);
         await run(log);
@@ -364,6 +365,20 @@ describe('Live Debugger canary assertions', () => {
                 await expect(assertion).rejects.toThrow(error);
             },
         );
+    });
+
+    test("should ignore a declaration of the hook a build doesn't call", async () => {
+        const filePaths = await writeArtifacts(true, false);
+        const declarationPath = path.resolve(TEST_ROOT, 'declaration.js');
+        await outputFile(declarationPath, 'function $dd_throw(probes, error) {}');
+        filePaths.push(declarationPath);
+
+        const assertion = assertLiveDebuggerArtifacts(filePaths, 'named-only', {
+            exceptionReplay: true,
+            sourceMaps: true,
+        });
+
+        await expect(assertion).resolves.toBeUndefined();
     });
 
     test('should require the Live Debugger runtime marker and hooks from instrumented builds', async () => {
