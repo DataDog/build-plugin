@@ -2,7 +2,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2019-Present Datadog, Inc.
 
-import { existsSync, readFile } from '@dd/core/helpers/fs';
+import { existsSync, outputFile, readFile } from '@dd/core/helpers/fs';
 import { ROOT } from '@dd/tools/constants';
 import { glob } from 'glob';
 import path from 'path';
@@ -23,24 +23,77 @@ import type {
     TargetSetupContext,
 } from '../types';
 
+const ESBUILD_PACKAGE = '@datadog/esbuild-plugin';
 const RSPACK_PACKAGE = '@datadog/rspack-plugin';
-const RSPACK_PACKAGE_PATH = path.resolve(ROOT, 'packages/published/rspack-plugin');
+// Every phase loads both packages: web-ui's Rspack builds import helpers from the
+// esbuild plugin, and its esbuild builds bundle their output again with Rspack.
+const LOCAL_PACKAGES = [ESBUILD_PACKAGE, RSPACK_PACKAGE];
+const LOCAL_PACKAGE_DIRECTORIES = [
+    'packages/published/esbuild-plugin',
+    'packages/published/rspack-plugin',
+];
 const WEB_UI_PACKAGE_JSON = 'package.json';
 const WEB_UI_LOCKFILE = 'yarn.lock';
 const WEB_UI_BUILD_COMMAND = 'packages/apps/devx/commands/build-spa/build-spa.ts';
+const WEB_UI_BUILD_PLUGIN_CONFIG = 'packages/apps/tools/lib/build-plugin/build-plugin.ts';
 const CANARY_OUTPUT_PREFIX = 'live-debugger-canary';
 const JAVASCRIPT_PATTERNS = ['**/*.js'];
 const DEFAULT_MAX_OLD_SPACE_SIZE_MB = 16_384;
 
+// web-ui only turns Live Debugger on in its Rspack builds. When the esbuild phase
+// runs, setup lifts that condition. Rspack builds already meet it, so the other
+// phases build as before. web-ui still only starts the Browser Debugger SDK in
+// Rspack builds, so the esbuild phase checks the build, not the running app.
+const RSPACK_ONLY_LIVE_DEBUGGER = "bundler === 'rspack' && plugins.includes('liveDebugger')";
+const ANY_BUNDLER_LIVE_DEBUGGER = "plugins.includes('liveDebugger')";
+
+// The entries of the main build. Each phase builds the entries' variant for its
+// bundler, such as spa-rspack or spa-esbuild.
 const MAIN_ENTRIES = [
-    'spa-rspack',
-    'react-core-rspack',
-    'dd-login-rspack',
-    'embed-rspack',
-    'polyfills-rspack',
-    'spa-internal-rspack',
-    'snapshot-print-rspack',
+    'spa',
+    'react-core',
+    'dd-login',
+    'embed',
+    'polyfills',
+    'spa-internal',
+    'snapshot-print',
 ];
+
+type WebUiPhaseId = 'main' | 'federated' | 'esbuild';
+
+const ESBUILD_PHASE_ID: WebUiPhaseId = 'esbuild';
+
+const getMainEntriesArgument = (bundler: 'esbuild' | 'rspack'): string => {
+    const entries = MAIN_ENTRIES.map((entry) => `${entry}-${bundler}`);
+    return `--entries=${entries.join(',')}`;
+};
+
+const PHASES: Record<WebUiPhaseId, { buildTool: 'esbuild' | 'rspack'; args: string[] }> = {
+    main: {
+        buildTool: 'rspack',
+        args: ['--bundler=rspack', getMainEntriesArgument('rspack')],
+    },
+    federated: {
+        buildTool: 'rspack',
+        args: ['--bundler=rspack', '--split-deploys', '--entry-preset=split-deploys'],
+    },
+    // web-ui bundles esbuild's output again with Rspack, so this phase's build times
+    // and sizes include that step.
+    esbuild: {
+        buildTool: 'esbuild',
+        args: ['--bundler=esbuild', getMainEntriesArgument('esbuild')],
+    },
+};
+
+export const allowLiveDebuggerWithEsbuild = (config: string): string => {
+    const occurrences = config.split(RSPACK_ONLY_LIVE_DEBUGGER).length - 1;
+    if (occurrences !== 1) {
+        throw new CanaryCommandError(
+            `Expected one "${RSPACK_ONLY_LIVE_DEBUGGER}" in ${WEB_UI_BUILD_PLUGIN_CONFIG}, found ${occurrences}. Update the web-ui canary target.`,
+        );
+    }
+    return config.replace(RSPACK_ONLY_LIVE_DEBUGGER, ANY_BUNDLER_LIVE_DEBUGGER);
+};
 
 export const containsLinkReference = (value: unknown): boolean => {
     if (typeof value === 'string') {
@@ -136,15 +189,12 @@ const getOutputArguments = (phaseId: string, variant: CanaryVariant): string[] =
     return [`--entry-subdir=${subdirectories.entry}`, `--chunk-subdir=${subdirectories.chunk}`];
 };
 
-const getPhaseArguments = (phaseId: string): string[] => {
-    if (phaseId === 'main') {
-        return ['--bundler=rspack', `--entries=${MAIN_ENTRIES.join(',')}`];
-    }
-    return ['--bundler=rspack', '--split-deploys', '--entry-preset=split-deploys'];
-};
-
-const getBuildCommand = (root: string, phaseId: string, variant: CanaryVariant): CommandSpec => {
-    const phaseArguments = getPhaseArguments(phaseId);
+const getBuildCommand = (
+    root: string,
+    phaseId: WebUiPhaseId,
+    variant: CanaryVariant,
+): CommandSpec => {
+    const phaseArguments = PHASES[phaseId].args;
     const outputArguments = getOutputArguments(phaseId, variant);
     return {
         command: 'yarn',
@@ -176,11 +226,11 @@ const getValidationCommand = (
     };
 };
 
-export const createWebUiPhase = (id: 'main' | 'federated'): CanaryPhase => {
+export const createWebUiPhase = (id: WebUiPhaseId): CanaryPhase => {
     return {
         id,
-        buildTool: 'rspack',
-        localPackages: [RSPACK_PACKAGE],
+        buildTool: PHASES[id].buildTool,
+        localPackages: LOCAL_PACKAGES,
         getArtifactSpec: (root, variant) => getArtifactSpec(root, id, variant),
         getBuildCommand: (root, variant) => getBuildCommand(root, id, variant),
         getValidationCommand: (root, variant) => getValidationCommand(root, id, variant),
@@ -205,7 +255,11 @@ const installWebUi = async ({ root, runCommand }: TargetSetupContext): Promise<v
     await runCheckedCommand(runCommand, installSpec);
 };
 
-const preflightWebUi = async ({ buildPluginsRoot, root }: TargetSetupContext): Promise<void> => {
+const preflightWebUi = async ({
+    buildPluginsRoot,
+    phaseIds,
+    root,
+}: TargetSetupContext): Promise<void> => {
     const packageJsonPath = path.resolve(root, WEB_UI_PACKAGE_JSON);
     const buildCommandPath = path.resolve(root, WEB_UI_BUILD_COMMAND);
     if (!existsSync(packageJsonPath) || !existsSync(buildCommandPath)) {
@@ -223,10 +277,26 @@ const preflightWebUi = async ({ buildPluginsRoot, root }: TargetSetupContext): P
             'web-ui already contains a link or portal resolution. Unlink it before running the canary.',
         );
     }
+
+    // Only the esbuild phase needs the config changed, so a change to it in web-ui
+    // can't stop the Rspack phases.
+    if (!phaseIds.includes(ESBUILD_PHASE_ID)) {
+        return;
+    }
+    const buildPluginConfigPath = path.resolve(root, WEB_UI_BUILD_PLUGIN_CONFIG);
+    if (!existsSync(buildPluginConfigPath)) {
+        throw new CanaryCommandError(
+            `web-ui no longer has ${WEB_UI_BUILD_PLUGIN_CONFIG}. Update the web-ui canary target.`,
+        );
+    }
+    // Fail before setup changes anything if the config no longer has the expected shape.
+    const buildPluginConfig = await readFile(buildPluginConfigPath);
+    allowLiveDebuggerWithEsbuild(buildPluginConfig);
 };
 
 const setupWebUi = async ({
     buildPluginsRoot,
+    phaseIds,
     registerCleanup,
     root,
     runCommand,
@@ -237,13 +307,15 @@ const setupWebUi = async ({
     const webUiLockfilePath = path.resolve(root, WEB_UI_LOCKFILE);
     const webUiSnapshots = await readFiles([webUiPackageJsonPath, webUiLockfilePath]);
 
-    const buildSpec: CommandSpec = {
-        command: 'yarn',
-        args: ['workspace', RSPACK_PACKAGE, 'build'],
-        cwd: buildPluginsRoot,
-        label: `build ${RSPACK_PACKAGE}`,
-    };
-    await runCheckedCommand(runCommand, buildSpec);
+    for (const localPackage of LOCAL_PACKAGES) {
+        const buildSpec: CommandSpec = {
+            command: 'yarn',
+            args: ['workspace', localPackage, 'build'],
+            cwd: buildPluginsRoot,
+            label: `build ${localPackage}`,
+        };
+        await runCheckedCommand(runCommand, buildSpec);
+    }
 
     registerCleanup({
         name: 'published-package-exports',
@@ -290,13 +362,30 @@ const setupWebUi = async ({
         },
     });
 
+    const localPackagePaths = LOCAL_PACKAGE_DIRECTORIES.map((directory) =>
+        path.resolve(buildPluginsRoot, directory),
+    );
     const linkSpec: CommandSpec = {
         command: 'yarn',
-        args: ['link', '-Ap', RSPACK_PACKAGE_PATH],
+        args: ['link', '-Ap', ...localPackagePaths],
         cwd: root,
-        label: 'link local Rspack plugin into web-ui',
+        label: 'link local build plugins into web-ui',
     };
     await runCheckedCommand(runCommand, linkSpec);
+
+    if (!phaseIds.includes(ESBUILD_PHASE_ID)) {
+        return;
+    }
+    const buildPluginConfigPath = path.resolve(root, WEB_UI_BUILD_PLUGIN_CONFIG);
+    const buildPluginConfig = await readFile(buildPluginConfigPath);
+    const configSnapshots = new Map([[buildPluginConfigPath, buildPluginConfig]]);
+    registerCleanup({
+        name: 'web-ui-build-plugin-config',
+        run: () => restoreSnapshots(configSnapshots),
+    });
+
+    const patchedConfig = allowLiveDebuggerWithEsbuild(buildPluginConfig);
+    await outputFile(buildPluginConfigPath, patchedConfig);
 };
 
 export const webUiTarget: CanaryTarget = {
@@ -309,7 +398,11 @@ export const webUiTarget: CanaryTarget = {
         const datadogRoot = process.env.DATADOG_ROOT;
         return datadogRoot ? path.resolve(datadogRoot, 'web-ui') : path.resolve(ROOT, '../web-ui');
     },
-    getPhases: () => [createWebUiPhase('main'), createWebUiPhase('federated')],
+    getPhases: () => [
+        createWebUiPhase('main'),
+        createWebUiPhase('federated'),
+        createWebUiPhase('esbuild'),
+    ],
     install: installWebUi,
     preflight: preflightWebUi,
     setup: setupWebUi,

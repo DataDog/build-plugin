@@ -95,6 +95,8 @@ export type RegisterCleanup = (cleanup: Cleanup) => void;
 
 export type TargetSetupContext = {
     buildPluginsRoot: string;
+    // The phases this run builds, so a target can skip setup that only some phases need.
+    phaseIds: string[];
     registerCleanup: RegisterCleanup;
     root: string;
     runCommand: RunCommand;
