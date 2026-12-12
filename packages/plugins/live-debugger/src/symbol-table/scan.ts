@@ -11,7 +11,7 @@ export type ScannedFunction = {
     functionId: string;
     // Offset of the `globalThis.$dd?.<id>` / `$dd.<id>` marker at the start of the function's body.
     probeOffset: number;
-    // Offset of the `?.$ddt(` / `.$ddt(` or `$dc?.<id>(` / `$dc.<id>(` marker at the end of the body.
+    // Offset of `?.$ddt(` / `.$ddt(` (non-ER) or `globalThis.$dc...` (ER) at the end of the body.
     endOffset: number | undefined;
     // Index of the enclosing instrumented function in the same list.
     parentIndex: number | undefined;

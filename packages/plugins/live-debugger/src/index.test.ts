@@ -338,38 +338,41 @@ describe('getLiveDebuggerPlugin', () => {
             expect(result.code).not.toContain('?.');
         });
 
-        it('should read webpack output.environment.optionalChaining after defaults are applied in afterEnvironment', () => {
-            const plugin = getLiveDebuggerPlugin(
-                makeOptions({ include: [], exclude: [] }),
-                getContextMock({ buildRoot: '/', getLogger: jest.fn(() => mockLog) }),
-            );
-            let afterEnvironmentCb: (() => void) | undefined;
-            const options: { output?: { environment?: { optionalChaining?: boolean } } } = {};
-            plugin.webpack?.({
-                options,
-                hooks: {
-                    afterEnvironment: {
-                        tap: (_name: string, cb: () => void) => {
-                            afterEnvironmentCb = cb;
+        it.each(['webpack', 'rspack'] as const)(
+            'should read %s output.environment.optionalChaining after defaults are applied in afterEnvironment',
+            (bundler) => {
+                const plugin = getLiveDebuggerPlugin(
+                    makeOptions({ include: [], exclude: [] }),
+                    getContextMock({ buildRoot: '/', getLogger: jest.fn(() => mockLog) }),
+                );
+                let afterEnvironmentCb: (() => void) | undefined;
+                const options: { output?: { environment?: { optionalChaining?: boolean } } } = {};
+                plugin[bundler]?.({
+                    options,
+                    hooks: {
+                        afterEnvironment: {
+                            tap: (_name: string, cb: () => void) => {
+                                afterEnvironmentCb = cb;
+                            },
                         },
+                        compilation: { tap: jest.fn() },
+                        afterEmit: { tapPromise: jest.fn() },
                     },
-                    compilation: { tap: jest.fn() },
-                    afterEmit: { tapPromise: jest.fn() },
-                },
-            } as never);
+                } as never);
 
-            // Simulate webpack's applyWebpackOptionsDefaults setting optionalChaining = false
-            options.output = { environment: { optionalChaining: false } };
-            afterEnvironmentCb?.();
+                // Simulate applyWebpackOptionsDefaults / applyRspackOptionsDefaults setting optionalChaining = false
+                options.output = { environment: { optionalChaining: false } };
+                afterEnvironmentCb?.();
 
-            const { handler } = getTransformHook(plugin);
-            const result = handler.call(mockBuildContext, sampleCode, '/src/a.js') as {
-                code: string;
-            };
+                const { handler } = getTransformHook(plugin);
+                const result = handler.call(mockBuildContext, sampleCode, '/src/a.js') as {
+                    code: string;
+                };
 
-            expect(result.code).toContain('globalThis.$dd&&$dd.');
-            expect(result.code).not.toContain('?.');
-        });
+                expect(result.code).toContain('globalThis.$dd&&$dd.');
+                expect(result.code).not.toContain('?.');
+            },
+        );
     });
 
     describe('source-map composition', () => {

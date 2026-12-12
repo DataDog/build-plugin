@@ -37,14 +37,14 @@ The generated code calls these runtime globals provided by the Browser Debugger 
 
 ```js
 // Registry of active entry factories (`undefined` when no probes are active)
-globalThis.$dd.<functionId>(args?, self?) // -> handle | undefined
+globalThis.$dd?.<functionId>?.(args?, self?) // -> handle | undefined
 
 // Per-invocation callable return handle, with a throw method attached
 handle(value?, frame?, self?) // -> value
 handle.$ddt(error, args?, self?)
 
 // Replaces handle.$ddt when exceptionReplay is enabled (Proxy mapping functionId -> catch handler)
-globalThis.$dc.<functionId>(error, handle, args?, self?)
+globalThis.$dc?.<functionId>?.(error, handle, args?, self?)
 ```
 
 Optional trailing arguments are omitted when unused, or passed as `0` when a later argument is present (`0` is a falsy placeholder for `args` or `frame`; `value` and `self` are never falsy-coerced). `handle(...)` combines in-scope locals and reassigned parameters into one `frame` object, which the SDK partitions using the entry argument keys. `handle(...)` and `handle.$ddt(...)` omit `self` and reassigned parameters unless they may have changed (reassigned parameters, `arguments`/`eval`, or the `$dd_t` receiver alias in derived constructors). Changing hook signatures is a breaking change that must be released together with the Browser Debugger SDK.
