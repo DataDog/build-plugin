@@ -72,7 +72,8 @@ describe('getRuntimeBootstrap', () => {
         const code = getRuntimeBootstrap(options)(inputChunk);
         const globalScope = runInFreshGlobal(code);
 
-        // Instrumented functions only read `$dd` once the SDK has defined it.
+        // Pre-define `$dd` as an own `undefined` property so engines cache global lookups.
+        expect('$dd' in globalScope).toBe(true);
         expect(typeof globalScope.$dd).toBe('undefined');
         // The vm returns objects from another realm, so compare their JSON shape.
         const serializedBuildMetadata = JSON.stringify(globalScope[BUILD_METADATA_GLOBAL]);
@@ -104,5 +105,17 @@ describe('getRuntimeBootstrap', () => {
         const firstChunkDebugId = getChunkDebugId(firstChunk);
 
         expect(globalScope[BUILD_METADATA_GLOBAL].debugId).toBe(firstChunkDebugId);
+    });
+
+    test('should not overwrite an active $dd registry defined before the chunk runs', () => {
+        const bootstrap = getRuntimeBootstrap({
+            service: undefined,
+            debugId: false,
+        });
+        const registry = { AaBbCcDdEeF1: () => undefined };
+        const globalScope = vm.createContext({ $dd: registry });
+        vm.runInContext(bootstrap(chunk), globalScope);
+
+        expect(globalScope.$dd).toBe(registry);
     });
 });
