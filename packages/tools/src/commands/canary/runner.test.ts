@@ -422,6 +422,49 @@ describe('canary runner', () => {
         expect(steps).toEqual(['install', 'install', 'preflight']);
     });
 
+    test('should tell the target which phases the run builds', async () => {
+        await writeVariantOutputs(TEST_ROOT);
+        const receivedPhaseIds: string[][] = [];
+        const syntheticTarget = createSyntheticTarget(TEST_ROOT, []);
+        const syntheticPhase = createSyntheticPhase(TEST_ROOT);
+        const target: CanaryTarget = {
+            ...syntheticTarget,
+            getPhases: () => [syntheticPhase, { ...syntheticPhase, id: 'unselected' }],
+            install: async ({ phaseIds }) => {
+                receivedPhaseIds.push(phaseIds);
+            },
+            preflight: async ({ phaseIds }) => {
+                receivedPhaseIds.push(phaseIds);
+            },
+            setup: async ({ phaseIds }) => {
+                receivedPhaseIds.push(phaseIds);
+            },
+        };
+        const report = await runCanary({
+            abortSignal: undefined,
+            alert: undefined,
+            buildPluginsRoot: process.cwd(),
+            cleanup: true,
+            getPublishedAt: unknownPublishTimes,
+            install: true,
+            networkRetryDelaysMs: [],
+            phaseSelection: SYNTHETIC_PHASE_ID,
+            reportPath: path.resolve(TEST_ROOT, 'selected-phase-report.json'),
+            root: TEST_ROOT,
+            runCommand: async () => successfulResult(1),
+            runId: 'selected-phase-run',
+            runtime: undefined,
+            target,
+        });
+
+        expect(report.status).toBe('passed');
+        expect(receivedPhaseIds).toEqual([
+            [SYNTHETIC_PHASE_ID],
+            [SYNTHETIC_PHASE_ID],
+            [SYNTHETIC_PHASE_ID],
+        ]);
+    });
+
     test('should report the install stage once every attempt failed', async () => {
         let attempts = 0;
         const target: CanaryTarget = {
