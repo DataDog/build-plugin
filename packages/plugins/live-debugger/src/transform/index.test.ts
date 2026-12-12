@@ -644,16 +644,18 @@ describe('transformCode', () => {
             },
         ];
 
+        // Some cases have JSX, which only parses in a TSX file among TypeScript files.
         test.each(nestedSyntaxCases)(
             'should produce valid output for $description with namedOnly $namedOnly',
             ({ code, namedOnly, expectedInstrumentedCount, expectedTotalFunctions }) => {
                 const result = transformCode({
                     ...BASE_OPTIONS,
                     code,
+                    filePath: '/src/component.tsx',
                     namedOnly,
                 });
 
-                const syntaxError = validateSyntax(result.code, '/src/utils.ts');
+                const syntaxError = validateSyntax(result.code, '/src/component.tsx');
                 const probeMatches = result.code.match(/\$dd_probes\(/g);
                 expect(syntaxError).toBeNull();
                 expect(result.instrumentedCount).toBe(expectedInstrumentedCount);
@@ -1132,6 +1134,11 @@ describe('transformCode', () => {
         const typeScriptTargetCases = [
             { description: 'a non-null assertion', code: 'a! = 2;', expected: true },
             { description: 'a type assertion', code: '(a as number) = 2;', expected: true },
+            {
+                description: 'an angle-bracket type assertion',
+                code: '(<number>a) = 2;',
+                expected: true,
+            },
             {
                 description: 'a satisfies expression',
                 code: '(a satisfies number) = 2;',

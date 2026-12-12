@@ -14,7 +14,7 @@ import type { DecoratorSyntax, FunctionKind } from '../types';
 
 import type { BabelPath, BabelTypesModule } from './babel-path.types';
 import { resolveCjsDefaultExport } from './cjs-interop';
-import { getFunctionIdPath } from './functionIdPath';
+import { getFunctionIdPath, stripQuery } from './functionIdPath';
 import { createFunctionIdGenerator, getFunctionName, hashFunctionId } from './functionId';
 import type { ReadableFunctionIds } from './functionId';
 import { canInstrumentFunction, shouldSkipFunction } from './instrumentation';
@@ -222,18 +222,36 @@ export interface TransformOptions {
     hasUndefinedTopLevelThis: boolean;
 }
 
+// TypeScript files, which can't contain JSX. In them, `<number>value` is a type assertion, where
+// the JSX grammar reads the start of an element.
+const TYPESCRIPT_WITHOUT_JSX_PATTERN = /\.[cm]?ts$/i;
+
+// Standard syntax that Babel 7.24 only parses with a plugin: `using` declarations, import
+// attributes and `accessor` fields, which TypeScript also allows without decorators. Later
+// versions parse the first two by default.
+const STANDARD_SYNTAX_PLUGINS: ParserPlugin[] = [
+    'explicitResourceManagement',
+    'importAttributes',
+    'decoratorAutoAccessors',
+];
+
 /**
- * Build the Babel parser plugin list. Decorators are opt-in per proposal
+ * Build the Babel parser plugin list for a module. Decorators are opt-in per proposal
  * because Babel cannot enable the legacy and Stage 3 grammars simultaneously.
  */
-function getParserPlugins(decorators: DecoratorSyntax): ParserPlugin[] {
-    if (decorators === 'modern') {
-        // TC39 Stage 3 decorators, including `accessor` auto-accessor fields.
-        return ['jsx', 'typescript', 'decorators', 'decoratorAutoAccessors'];
-    }
+function getParserPlugins(decorators: DecoratorSyntax, filePath: string): ParserPlugin[] {
+    // Other files get both grammars: JavaScript files can contain JSX, and TypeScript can come
+    // under other names, such as the script of a Vue component.
+    const moduleFile = stripQuery(filePath);
+    const languagePlugins: ParserPlugin[] = TYPESCRIPT_WITHOUT_JSX_PATTERN.test(moduleFile)
+        ? ['typescript']
+        : ['jsx', 'typescript'];
+    // TC39 Stage 3 decorators, or TypeScript's `experimentalDecorators` grammar, which also
+    // allows parameter decorators.
+    const decoratorsPlugin: ParserPlugin =
+        decorators === 'modern' ? 'decorators' : 'decorators-legacy';
 
-    // TypeScript's `experimentalDecorators` grammar (also allows parameter decorators).
-    return ['jsx', 'typescript', 'decorators-legacy'];
+    return [...languagePlugins, decoratorsPlugin, ...STANDARD_SYNTAX_PLUGINS];
 }
 
 export interface TransformResult {
@@ -301,7 +319,7 @@ export function transformCode(options: TransformOptions): TransformResult {
     getTransformRuntime();
     const ast = parse(code, {
         sourceType: 'unambiguous',
-        plugins: getParserPlugins(decorators),
+        plugins: getParserPlugins(decorators, filePath),
         sourceFilename: filePath,
     });
 

@@ -41,13 +41,14 @@ export function hasOffsetInRange(offsets: number[], start: number, end: number):
     return low < offsets.length && offsets[low] < end;
 }
 
-// TypeScript expressions that can wrap an assignment target, as in `value! = 1`. Angle-bracket
-// assertions can't, because the parser always reads JSX.
+// TypeScript expressions that can wrap an assignment target, as in `value! = 1`, or
+// `(<number>value) = 1` in a file without JSX.
 function isTypeScriptWrapper(node: t.Node, typesModule: BabelTypesModule): boolean {
     return (
         typesModule.isTSNonNullExpression(node) ||
         typesModule.isTSAsExpression(node) ||
-        typesModule.isTSSatisfiesExpression(node)
+        typesModule.isTSSatisfiesExpression(node) ||
+        typesModule.isTSTypeAssertion(node)
     );
 }
 

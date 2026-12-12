@@ -17,7 +17,7 @@ export type FileExtensions = string[] | 'all';
 // Which decorator syntax the parser should accept. `legacy` matches
 // TypeScript's `experimentalDecorators` (Angular, NestJS, TypeORM, including
 // parameter decorators); `modern` matches the TC39 Stage 3 proposal
-// (`accessor` fields, decorators before `export`).
+// (decorators after `export`).
 export const VALID_DECORATOR_SYNTAXES = ['legacy', 'modern'] as const;
 
 export type DecoratorSyntax = (typeof VALID_DECORATOR_SYNTAXES)[number];
